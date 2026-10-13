@@ -1,0 +1,20 @@
+<Project>
+
+  <!-- Shared by every project under src/. A project file holds only what is its own. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+
+    <!-- A warning is fixed when it appears, not after it has become one of a hundred. -->
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <!-- Except a vulnerability report on a package: it must be seen, but a CVE published
+         overnight must not stop the build that ships the fix. -->
+    <WarningsNotAsErrors>$(WarningsNotAsErrors);NU1901;NU1902;NU1903;NU1904</WarningsNotAsErrors>
+
+    <!-- The .editorconfig rules marked as warnings are checked on build, not only in the IDE. -->
+    <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
+  </PropertyGroup>
+
+</Project>

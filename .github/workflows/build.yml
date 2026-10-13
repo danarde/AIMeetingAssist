@@ -1,0 +1,38 @@
+# Builds and tests every push to main or develop, and every pull request into them.
+# Windows only: the app is WPF, and the audio and key storage are Windows APIs.
+name: Build
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main, develop]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Restore
+        run: dotnet restore MeetingAssist.slnx
+
+      # Release, as shipped. Warnings fail the build (src/Directory.Build.props).
+      - name: Build
+        run: dotnet build MeetingAssist.slnx --configuration Release --no-restore
+
+      - name: Test
+        run: dotnet test MeetingAssist.slnx --configuration Release --no-build --logger "console;verbosity=normal"

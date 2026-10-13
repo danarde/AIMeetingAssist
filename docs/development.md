@@ -15,6 +15,17 @@ dotnet test MeetingAssist.slnx
 ./app.cmd
 ```
 
+Close the app before building: a running copy locks its own files in `bin`, and the build fails
+to copy over them.
+
+Shared build settings live in `src/Directory.Build.props`, and every package version in
+`src/Directory.Packages.props`; a project file names a package without a version. Warnings fail
+the build, and so do the style rules marked as warnings in `.editorconfig`: file-scoped
+namespaces, usings outside them, `readonly` where possible, and `_camelCase` private fields.
+
+GitHub Actions builds and tests every push to `main` or `develop` and every pull request into
+them ([build.yml](../.github/workflows/build.yml)).
+
 ## Layout
 
 ```
