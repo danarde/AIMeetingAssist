@@ -9,8 +9,8 @@
         picks up nothing from the window that owns it, which is why that dialog used to render
         light-chromed controls on a dark background.
 
-        The keys Ink and Muted are looked up by name at runtime (FindResource in
-        MainWindow.xaml.cs), so renaming them fails silently rather than at build time.
+        Every key here is also looked up by name at runtime (Main/Palette.cs, Main/Dialogs.cs),
+        so renaming one fails silently rather than at build time.
     -->
     <Application.Resources>
         <SolidColorBrush x:Key="Ink" Color="#F1F5F9"/>

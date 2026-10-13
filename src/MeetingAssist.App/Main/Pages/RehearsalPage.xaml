@@ -1,0 +1,31 @@
+<!-- The voice of the other party in a rehearsal, and their brief. -->
+<UserControl x:Class="MeetingAssist.App.Main.Pages.RehearsalPage"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <UserControl.Resources>
+        <ResourceDictionary Source="/meetingassist;component/Main/MainStyles.xaml"/>
+    </UserControl.Resources>
+
+    <ScrollViewer x:Name="Scroller" Style="{StaticResource Page}">
+        <StackPanel Style="{StaticResource PageBody}">
+            <TextBlock Style="{StaticResource PageTitle}" Text="Rehearsal"/>
+            <TextBlock Style="{StaticResource PageLead}"
+                       Text="Rehearse with mock call, on Home, starts a meeting where an AI plays the other party. Press the Mock: next line hotkey whenever you want them to speak; they never speak on their own, so a pause to think is never talked over. They hear the conversation through the same transcript the cue notes use, and get the same profile."/>
+
+            <TextBlock Style="{StaticResource Label}" Text="Voice"/>
+            <StackPanel Orientation="Horizontal">
+                <ComboBox x:Name="MockVoice" Width="360" Margin="0,0,8,0"/>
+                <Button Content="Test voice" Width="100" Click="OnTestVoice"/>
+            </StackPanel>
+            <TextBlock Style="{StaticResource Hint}"
+                       Text="Gemini voices sound natural and use the Gemini key; each line takes about a second to start. If Gemini cannot speak a line (no key, its per-minute limit, no network), that line is spoken by the Windows voice instead. Windows voices are instant and free but harder to follow. The voice plays on the Windows default output, which is where the session listens for the other party. Use headphones: through speakers, your microphone also picks the voice up and transcribes it as you."/>
+
+            <TextBlock Style="{StaticResource Label}" Text="Brief for the other party"/>
+            <TextBox x:Name="MockBrief" AcceptsReturn="True" TextWrapping="Wrap" Height="200"
+                     VerticalScrollBarVisibility="Auto"/>
+            <TextBlock Style="{StaticResource Hint}"
+                       Text="Who they are and how to play them: role, tone, difficulty, sample questions, what to probe. Added on top of the profile, and saved with the profile being edited. Leave it empty to have them play the other party as the meeting notes describe. Never shown to the cue-note assistant."/>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

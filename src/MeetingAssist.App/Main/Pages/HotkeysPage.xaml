@@ -1,0 +1,36 @@
+<!-- The global hotkeys, one editable row per action. -->
+<UserControl x:Class="MeetingAssist.App.Main.Pages.HotkeysPage"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <UserControl.Resources>
+        <ResourceDictionary Source="/meetingassist;component/Main/MainStyles.xaml"/>
+    </UserControl.Resources>
+
+    <ScrollViewer x:Name="Scroller" Style="{StaticResource Page}">
+        <StackPanel Style="{StaticResource PageBody}">
+            <TextBlock Style="{StaticResource PageTitle}" Text="Hotkeys"/>
+            <TextBlock Style="{StaticResource PageLead}"
+                       Text="They work from any application, so you never have to bring this window or the overlay forward during a meeting."/>
+
+            <TextBlock x:Name="HotkeyNotice" Style="{StaticResource Hint}" Text=""/>
+            <ItemsControl x:Name="HotkeyList">
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                        <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                            <TextBlock Text="{Binding Action}" Width="170"
+                                       VerticalAlignment="Center"/>
+                            <TextBox Text="{Binding Combo, UpdateSourceTrigger=PropertyChanged}"
+                                     Width="220"/>
+                            <TextBlock Text="{Binding Note}" Margin="12,0,0,0" FontSize="11"
+                                       VerticalAlignment="Center"
+                                       Foreground="{StaticResource Warn}"/>
+                        </StackPanel>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+            <TextBlock Style="{StaticResource Hint}" Margin="0,10,0,0"
+                       Text="Written as Ctrl+Alt+G, Ctrl+Alt+Shift+Space, Win+Alt+F5. Every combination needs at least one modifier. Rebinding takes effect immediately on save; a combination another app already owns is reported rather than silently ignored."/>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

@@ -43,6 +43,13 @@ The split is deliberate. WPF is the one part that cannot be tested automatically
 little logic as possible: `MeetingSession` orchestrates a whole meeting with no dependency on
 WPF at all, which is why the overlay's behaviour can be covered by tests that touch no window.
 
+The main window is a shell: `Main/MainWindow` holds the sidebar, the save bar and the dialogs,
+and each section is its own control under `Main/Pages/`. A settings page implements
+`ISettingsPage`: `Load` fills it from the stored settings, `Save` writes it back, and the shell
+calls every page's `Save` when the Save button is pressed. Adding a setting means touching one
+page. The pages share the styles in `Main/MainStyles.xaml`; each merges it itself, because a page
+is built before it joins the window.
+
 Provider swapping comes from the interfaces, not from project boundaries (spec D26). Replacing
 the transcription provider means a new class under `Core/Transcription/` and one changed line.
 

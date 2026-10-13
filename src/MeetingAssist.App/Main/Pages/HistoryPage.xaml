@@ -1,0 +1,27 @@
+<!-- Every past meeting, with Export and Delete. -->
+<UserControl x:Class="MeetingAssist.App.Main.Pages.HistoryPage"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:pages="clr-namespace:MeetingAssist.App.Main.Pages">
+
+    <UserControl.Resources>
+        <ResourceDictionary Source="/meetingassist;component/Main/MainStyles.xaml"/>
+    </UserControl.Resources>
+
+    <ScrollViewer x:Name="Scroller" Style="{StaticResource Page}">
+        <StackPanel Style="{StaticResource PageBody}">
+            <TextBlock Style="{StaticResource PageTitle}" Text="History"/>
+            <TextBlock Style="{StaticResource PageLead}"
+                       Text="Every meeting that transcribed something, newest first, rehearsals included. Export writes a meeting's transcript to a text file, laid out so it reads well to you and to an AI chat you might ask about the meeting, and shows it in its folder. The bin deletes a meeting from here for good; a file you exported stays."/>
+
+            <pages:MeetingTable x:Name="All"/>
+            <TextBlock x:Name="ExportProblem" Style="{StaticResource Hint}" Margin="2,0,0,4"
+                       Foreground="{StaticResource Warn}" Visibility="Collapsed"/>
+            <StackPanel Orientation="Horizontal" Margin="2,0,0,0">
+                <TextBlock x:Name="ExportFolderText" Style="{StaticResource Hint}" Margin="0,0,12,0"/>
+                <Button Style="{StaticResource Link}" Content="Open folder" FontSize="11"
+                        VerticalAlignment="Top" Margin="0,3,0,0" Click="OnOpenExportFolder"/>
+            </StackPanel>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

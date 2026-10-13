@@ -1,0 +1,83 @@
+<!-- The profile being edited: what the assistant knows about you and this meeting. -->
+<UserControl x:Class="MeetingAssist.App.Main.Pages.ProfilePage"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:local="clr-namespace:MeetingAssist.App.Main">
+
+    <UserControl.Resources>
+        <ResourceDictionary Source="/meetingassist;component/Main/MainStyles.xaml"/>
+    </UserControl.Resources>
+
+    <ScrollViewer x:Name="Scroller" Style="{StaticResource Page}">
+        <StackPanel Style="{StaticResource PageBody}">
+            <TextBlock Style="{StaticResource PageTitle}" Text="Profile"/>
+            <TextBlock Style="{StaticResource PageLead}"
+                       Text="What the assistant knows about you and this meeting. Each profile is a separate set; choosing one here or on Home makes it the one the next meeting uses."/>
+
+            <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+                <ComboBox x:Name="ProfilePicker" Width="260" SelectionChanged="OnProfileSelected"
+                          Margin="0,0,12,0"/>
+                <Button Content="New" Width="80" Click="OnNewProfile" Margin="0,0,8,0"/>
+                <Button Content="Duplicate" Width="90" Click="OnDuplicateProfile" Margin="0,0,8,0"/>
+                <Button Content="Delete" Width="80" Click="OnDeleteProfile" Margin="0,0,8,0"/>
+                <Button Content="Paste from AI" Click="OnPasteProfile"
+                        ToolTip="Make a new profile from the JSON an AI chat wrote and you copied"/>
+            </StackPanel>
+            <TextBlock Style="{StaticResource Hint}" Margin="0,0,0,2"
+                       Text="To have an AI write a profile, give it the profile guide, or the meeting-profile skill in Claude, with what you know about the meeting. Copy the JSON it writes, then Paste from AI."/>
+            <Button Style="{StaticResource Link}" Content="Open the profile guide" FontSize="11"
+                    HorizontalAlignment="Left" Margin="0,0,0,20"
+                    Tag="{x:Static local:Walkthrough.ProfileGuideUrl}" Click="OnOpenLink"/>
+
+            <TextBlock Style="{StaticResource Label}" Text="This meeting"/>
+            <TextBox x:Name="MeetingText" AcceptsReturn="True" TextWrapping="Wrap" Height="84"
+                     VerticalScrollBarVisibility="Auto"/>
+            <TextBlock Style="{StaticResource Hint}" Text="The goal, who is attending and who they are, the agenda, what a good outcome looks like."/>
+
+            <TextBlock Style="{StaticResource Label}" Text="About me"/>
+            <TextBox x:Name="AboutMe" AcceptsReturn="True" TextWrapping="Wrap" Height="84"
+                     VerticalScrollBarVisibility="Auto"/>
+            <TextBlock Style="{StaticResource Hint}" Text="What you bring: your role, your experience, and the stories and figures you may want to hand."/>
+
+            <TextBlock Style="{StaticResource Label}" Text="Likely questions, with my answers"/>
+            <TextBox x:Name="Questions" AcceptsReturn="True" TextWrapping="Wrap" Height="110"
+                     VerticalScrollBarVisibility="Auto"/>
+            <TextBlock Style="{StaticResource Hint}" Text="Questions or pushback you expect, one per line, each with the answer you want to give. This is the part that most changes what appears on screen."/>
+
+            <TextBlock Style="{StaticResource Label}" Text="Vocabulary"/>
+            <TextBox x:Name="Vocabulary" AcceptsReturn="True" TextWrapping="Wrap" Height="64"
+                     VerticalScrollBarVisibility="Auto" TextChanged="OnVocabularyChanged"/>
+            <TextBlock x:Name="VocabularyCount" Style="{StaticResource Hint}" Text=""/>
+
+            <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+                <StackPanel Width="150" Margin="0,0,16,0">
+                    <TextBlock Style="{StaticResource Label}" Text="Language"/>
+                    <TextBox x:Name="LanguageCode"/>
+                </StackPanel>
+                <StackPanel Width="150" Margin="0,0,16,0">
+                    <TextBlock Style="{StaticResource Label}" Text="Your label"/>
+                    <TextBox x:Name="MicLabel"/>
+                </StackPanel>
+                <StackPanel Width="150">
+                    <TextBlock Style="{StaticResource Label}" Text="Their label"/>
+                    <TextBox x:Name="LoopbackLabel"/>
+                </StackPanel>
+            </StackPanel>
+            <TextBlock Style="{StaticResource Hint}"
+                       Text="Language is an ISO code (en, es). The labels are how each speaker appears in the transcript sent to the model."/>
+
+            <Separator Margin="0,10,0,16" Background="{StaticResource Edge}"/>
+
+            <TextBlock Style="{StaticResource Label}" Text="Answer style"/>
+            <TextBox x:Name="AnswerStyle" AcceptsReturn="True" TextWrapping="NoWrap"
+                     Height="200" FontFamily="Consolas" FontSize="12"
+                     VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"/>
+            <TextBlock Style="{StaticResource Hint}"
+                       Text="How answers are written, as instructions to the model. Leave it empty to use the built-in default — clearing this box is always a safe way back. Saved with the profile, so different meeting types can answer differently. Takes effect on the next session."/>
+            <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+                <Button Content="Load the default to edit" Click="OnLoadDefaultStyle" Margin="0,0,8,0"/>
+                <Button Content="Clear" Click="OnClearStyle"/>
+            </StackPanel>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

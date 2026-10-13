@@ -1,0 +1,35 @@
+<!-- How far back Ask looks, and where transcripts are kept. -->
+<UserControl x:Class="MeetingAssist.App.Main.Pages.GeneralPage"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <UserControl.Resources>
+        <ResourceDictionary Source="/meetingassist;component/Main/MainStyles.xaml"/>
+    </UserControl.Resources>
+
+    <ScrollViewer x:Name="Scroller" Style="{StaticResource Page}">
+        <StackPanel Style="{StaticResource PageBody}">
+            <TextBlock Style="{StaticResource PageTitle}" Text="General"/>
+            <TextBlock Style="{StaticResource PageLead}" Text="How far back Ask looks, and where transcripts are kept."/>
+
+            <TextBlock Style="{StaticResource Label}" Text="Ask look-back windows"/>
+            <StackPanel Orientation="Horizontal">
+                <TextBlock Text="Narrow" VerticalAlignment="Center" Width="60"/>
+                <TextBox x:Name="NarrowSeconds" Width="80"/>
+                <TextBlock Text="seconds" VerticalAlignment="Center" Margin="8,0,24,0"
+                           Foreground="{StaticResource Muted}"/>
+                <TextBlock Text="Wide" VerticalAlignment="Center" Width="45"/>
+                <TextBox x:Name="WideSeconds" Width="80"/>
+                <TextBlock Text="seconds" VerticalAlignment="Center" Margin="8,0,0,0"
+                           Foreground="{StaticResource Muted}"/>
+            </StackPanel>
+            <TextBlock Style="{StaticResource Hint}"
+                       Text="How far back the transcript is sent when you press Ask. The whole meeting is always available to the model as background; this is what it is told to focus on."/>
+
+            <Separator Margin="0,10,0,16" Background="{StaticResource Edge}"/>
+
+            <TextBlock Style="{StaticResource Label}" Text="Storage"/>
+            <TextBlock x:Name="StorageText" Style="{StaticResource Hint}" Text=""/>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

@@ -1,0 +1,29 @@
+<!-- Where the two channels come from: the microphone, and the playback device recorded by loopback. -->
+<UserControl x:Class="MeetingAssist.App.Main.Pages.DevicesPage"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <UserControl.Resources>
+        <ResourceDictionary Source="/meetingassist;component/Main/MainStyles.xaml"/>
+    </UserControl.Resources>
+
+    <ScrollViewer x:Name="Scroller" Style="{StaticResource Page}">
+        <StackPanel Style="{StaticResource PageBody}">
+            <TextBlock Style="{StaticResource PageTitle}" Text="Devices"/>
+            <TextBlock Style="{StaticResource PageLead}"
+                       Text="Where your voice and the meeting's audio come from. Changes apply to the next meeting."/>
+
+            <TextBlock Style="{StaticResource Label}" Text="Microphone (you)"/>
+            <ComboBox x:Name="MicDevice" Width="480" HorizontalAlignment="Left"/>
+            <TextBlock Style="{StaticResource Hint}"
+                       Text="Leave on Windows default unless you have a reason not to. A pinned device cannot follow Windows when you unplug or switch it, so the session has to re-acquire it instead of recovering automatically."/>
+
+            <TextBlock Style="{StaticResource Label}" Text="System audio (them)"/>
+            <ComboBox x:Name="LoopbackDevice" Width="480" HorizontalAlignment="Left"/>
+            <TextBlock Style="{StaticResource Hint}"
+                       Text="Loopback records what this playback device is playing — so it must be the one the meeting audio actually comes out of."/>
+
+            <Button Content="Refresh list" Width="110" HorizontalAlignment="Left" Click="OnRefreshDevices"/>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

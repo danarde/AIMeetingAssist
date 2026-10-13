@@ -1,0 +1,93 @@
+<!-- Home: start a meeting or a rehearsal, what is worth fixing first, and the latest meetings. -->
+<UserControl x:Class="MeetingAssist.App.Main.Pages.HomePage"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:pages="clr-namespace:MeetingAssist.App.Main.Pages">
+
+    <UserControl.Resources>
+        <ResourceDictionary Source="/meetingassist;component/Main/MainStyles.xaml"/>
+    </UserControl.Resources>
+
+    <ScrollViewer x:Name="Scroller" Style="{StaticResource Page}">
+        <StackPanel Style="{StaticResource PageBody}">
+            <TextBlock x:Name="Heading" Style="{StaticResource PageTitle}" Text="Ready for your next meeting"/>
+            <TextBlock x:Name="Lead" Style="{StaticResource PageLead}"
+                       Text="Pick the profile for this meeting and start. The overlay appears and this window hides; it comes back when the meeting ends."/>
+
+            <Border Style="{StaticResource Card}">
+                <StackPanel>
+                    <TextBlock Style="{StaticResource Overline}" Text="PROFILE"/>
+                    <StackPanel Orientation="Horizontal" Margin="0,8,0,20">
+                        <ComboBox x:Name="ProfilePicker" Width="320"
+                                  SelectionChanged="OnProfileSelected"/>
+                        <Button Style="{StaticResource Link}" Content="Edit profile"
+                                Margin="16,0,0,0" VerticalAlignment="Center" Click="OnEditProfile"/>
+                    </StackPanel>
+
+                    <StackPanel Orientation="Horizontal">
+                        <Button x:Name="StartButton" Style="{StaticResource Primary}" Click="OnStartMeeting">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock x:Name="StartGlyph" Style="{StaticResource Glyph}"
+                                           Text="&#xE768;" FontSize="12" Margin="0,0,10,0"/>
+                                <TextBlock x:Name="StartLabel" Text="Start meeting"/>
+                            </StackPanel>
+                        </Button>
+                        <Button x:Name="RehearseButton" Style="{StaticResource Quiet}" Margin="10,0,0,0"
+                                Click="OnRehearse">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Style="{StaticResource Glyph}" Text="&#xE8F2;" FontSize="13"
+                                           Margin="0,0,10,0"/>
+                                <TextBlock Text="Rehearse with mock call"/>
+                            </StackPanel>
+                        </Button>
+                    </StackPanel>
+
+                    <TextBlock x:Name="StartHint" Style="{StaticResource Hint}" Margin="0,14,0,0" Text=""/>
+                    <TextBlock x:Name="OutcomeText" FontSize="12" TextWrapping="Wrap"
+                               Margin="0,6,0,0" Visibility="Collapsed"/>
+                </StackPanel>
+            </Border>
+
+            <Border x:Name="WarningsCard" Style="{StaticResource Card}" Background="#1A1812"
+                    BorderBrush="#4A3A14" Visibility="Collapsed">
+                <StackPanel>
+                    <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+                        <TextBlock Style="{StaticResource Glyph}" Text="&#xE7BA;" FontSize="14"
+                                   Foreground="{StaticResource Warn}"/>
+                        <TextBlock Text="Worth fixing before your next meeting" FontWeight="SemiBold"
+                                   Margin="10,0,0,0"/>
+                    </StackPanel>
+                    <ItemsControl x:Name="WarningList">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <DockPanel Margin="24,5,0,5">
+                                    <Button x:Name="Fix" DockPanel.Dock="Right" Style="{StaticResource Link}"
+                                            Content="{Binding FixLabel}" Tag="{Binding FixIn}"
+                                            Click="OnFixWarning" Margin="20,0,0,0" VerticalAlignment="Top"/>
+                                    <TextBlock Text="{Binding Text}" TextWrapping="Wrap" FontSize="12.5"
+                                               Foreground="#E2E8F0"/>
+                                </DockPanel>
+                                <DataTemplate.Triggers>
+                                    <DataTrigger Binding="{Binding FixIn}" Value="{x:Null}">
+                                        <Setter TargetName="Fix" Property="Visibility" Value="Collapsed"/>
+                                    </DataTrigger>
+                                </DataTemplate.Triggers>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </StackPanel>
+            </Border>
+
+            <DockPanel Margin="2,6,0,12">
+                <Button x:Name="SeeAll" DockPanel.Dock="Right" Style="{StaticResource Link}"
+                        Content="See all" VerticalAlignment="Bottom" Click="OnSeeAll"/>
+                <TextBlock Text="Recent meetings" FontSize="16" FontWeight="SemiBold"/>
+            </DockPanel>
+
+            <pages:MeetingTable x:Name="Recent"/>
+            <TextBlock x:Name="ExportProblem" Style="{StaticResource Hint}" Margin="2,0,0,4"
+                       Foreground="{StaticResource Warn}" Visibility="Collapsed"/>
+            <TextBlock x:Name="Storage" Style="{StaticResource Hint}" Margin="2,0,0,0"/>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

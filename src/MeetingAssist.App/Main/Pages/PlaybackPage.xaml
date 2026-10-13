@@ -1,0 +1,38 @@
+<!-- Running a meeting from two WAV files instead of live audio. -->
+<UserControl x:Class="MeetingAssist.App.Main.Pages.PlaybackPage"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <UserControl.Resources>
+        <ResourceDictionary Source="/meetingassist;component/Main/MainStyles.xaml"/>
+    </UserControl.Resources>
+
+    <ScrollViewer x:Name="Scroller" Style="{StaticResource Page}">
+        <StackPanel Style="{StaticResource PageBody}">
+            <TextBlock Style="{StaticResource PageTitle}" Text="Playback"/>
+            <TextBlock Style="{StaticResource PageLead}"
+                       Text="Exercises the whole pipeline from recordings, without scheduling a meeting. The session behaves identically; only where the audio comes from changes."/>
+
+            <CheckBox x:Name="PlaybackMode" Content="Run from WAV files instead of live audio"
+                      Margin="0,0,0,16"/>
+
+            <TextBlock Style="{StaticResource Label}" Text="Your side (WAV)"/>
+            <StackPanel Orientation="Horizontal" Margin="0,0,0,15">
+                <TextBox x:Name="MicWav" Width="480" Margin="0,0,8,0"/>
+                <Button Content="Browse…" Click="OnBrowseMicWav"/>
+            </StackPanel>
+
+            <TextBlock Style="{StaticResource Label}" Text="Their side (WAV)"/>
+            <StackPanel Orientation="Horizontal">
+                <TextBox x:Name="LoopbackWav" Width="480" Margin="0,0,8,0"/>
+                <Button Content="Browse…" Click="OnBrowseLoopbackWav"/>
+            </StackPanel>
+            <TextBlock Style="{StaticResource Hint}"
+                       Text="Both files must be 16 kHz mono, which is what the recorder produces."/>
+
+            <CheckBox x:Name="PlaybackRealTime" Content="Play at real speed"/>
+            <TextBlock Style="{StaticResource Hint}"
+                       Text="On, the fixture plays like a live meeting. Off, it runs as fast as the provider allows, which is faster to test with but says nothing about latency."/>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

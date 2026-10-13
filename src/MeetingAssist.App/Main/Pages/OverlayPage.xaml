@@ -1,0 +1,39 @@
+<!-- Where the overlay sits, how solid it is, and its size. -->
+<UserControl x:Class="MeetingAssist.App.Main.Pages.OverlayPage"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <UserControl.Resources>
+        <ResourceDictionary Source="/meetingassist;component/Main/MainStyles.xaml"/>
+    </UserControl.Resources>
+
+    <ScrollViewer x:Name="Scroller" Style="{StaticResource Page}">
+        <StackPanel Style="{StaticResource PageBody}">
+            <TextBlock Style="{StaticResource PageTitle}" Text="Overlay"/>
+            <TextBlock Style="{StaticResource PageLead}"
+                       Text="The panel that shows cue notes during a meeting. Like this window, it is hidden from screen sharing."/>
+
+            <TextBlock Style="{StaticResource Label}" Text="Position and opacity"/>
+            <ComboBox x:Name="OverlayPreset" Width="480" HorizontalAlignment="Left"/>
+            <TextBlock Style="{StaticResource Hint}"
+                       Text="The cycle hotkey steps through these during a meeting."/>
+
+            <StackPanel Orientation="Horizontal">
+                <StackPanel Width="150" Margin="0,0,16,0">
+                    <TextBlock Style="{StaticResource Label}" Text="Font size"/>
+                    <TextBox x:Name="OverlayFontSize"/>
+                </StackPanel>
+                <StackPanel Width="150" Margin="0,0,16,0">
+                    <TextBlock Style="{StaticResource Label}" Text="Width"/>
+                    <TextBox x:Name="OverlayWidth"/>
+                </StackPanel>
+                <StackPanel Width="150">
+                    <TextBlock Style="{StaticResource Label}" Text="Max height"/>
+                    <TextBox x:Name="OverlayMaxHeight"/>
+                </StackPanel>
+            </StackPanel>
+            <TextBlock Style="{StaticResource Hint}"
+                       Text="Size changes apply on restart — the overlay reads them when it is created. Position and opacity apply immediately."/>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>
