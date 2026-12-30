@@ -12,6 +12,8 @@ public sealed record FixtureRun(
     int SegmentsSeen,
     int SegmentsTranscribed,
     int SegmentsEmpty,
+    int SegmentsLost,
+    int RequestsSent,
     double AudioSecondsSent,
     TimeSpan WallClock);
 
@@ -52,6 +54,8 @@ public static class FixtureRunner
             pipelines.Sum(p => p.SegmentsSeen),
             pipelines.Sum(p => p.SegmentsTranscribed),
             pipelines.Sum(p => p.SegmentsEmpty),
+            pipelines.Sum(p => p.SegmentsLost),
+            pipelines.Sum(p => p.RequestsSent),
             pipelines.Sum(p => p.AudioSecondsSent),
             sw.Elapsed);
     }

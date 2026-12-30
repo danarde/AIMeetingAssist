@@ -14,6 +14,7 @@ using MeetingAssist.Core.Configuration;
 using MeetingAssist.Core.Mock;
 using MeetingAssist.Core.Persistence;
 using MeetingAssist.Core.Profiles;
+using MeetingAssist.Core.Providers;
 using MeetingAssist.Core.Session;
 using MeetingAssist.Core.Transcription;
 using Serilog;
@@ -51,11 +52,8 @@ public sealed class AppHost : IMainHost, IDisposable
     /// <summary>Settings changed during a meeting, to be applied once it ends.</summary>
     private bool _reloadPending;
 
-    /// <summary>
-    /// Panic hide was pressed. The main window then stays down until it is opened on purpose,
-    /// rather than reappearing by itself when the meeting ends.
-    /// </summary>
-    private bool _panicked;
+    /// <summary>What panic hide keeps off the screen, and until when.</summary>
+    private readonly PanicState _panic = new();
 
     private HotkeyManager? _hotkeys;
     private CancellationTokenSource? _ask;
@@ -84,7 +82,7 @@ public sealed class AppHost : IMainHost, IDisposable
         Profiles.ImportLegacy(config.ProfilePath);
 
         _overlaySettings = OverlaySettings.Load();
-        _overlay = new OverlayWindow(_overlaySettings);
+        _overlay = new OverlayWindow(_overlaySettings, _panic);
 
         // Opening never throws — an unwritable database costs the transcript, not the meeting.
         _repository = SessionRepository.Open();
@@ -175,9 +173,7 @@ public sealed class AppHost : IMainHost, IDisposable
 
         return HomeWarnings.From(new WarningFacts
         {
-            GroqKey = !string.IsNullOrWhiteSpace(config.GroqApiKey),
-            GeminiKey = !string.IsNullOrWhiteSpace(config.GeminiApiKey),
-            GroqPlan = Settings.GroqPlan,
+            MissingKeys = [.. AiProviders.InUse.Where(p => config.KeyFor(p) is null)],
             FailedHotkeys = _failedHotkeys,
             StorageAvailable = _repository.Available,
             StoragePath = _repository.Path,
@@ -209,12 +205,7 @@ public sealed class AppHost : IMainHost, IDisposable
         // precedence rules live in exactly one place rather than being restated here.
         var config = AppConfig.From(Secrets);
 
-        var sttOptions = new TranscriptionOptions
-        {
-            ModelId = config.SttModel,
-            Language = profile.Language,
-            Vocabulary = profile.Vocabulary
-        };
+        var sttOptions = config.TranscriptionFor(profile.Language, profile.Vocabulary);
 
         // A missing key must not prevent the app starting: the user needs to see *why* the
         // overlay is degraded, and an app that refuses to launch cannot tell them.
@@ -223,24 +214,23 @@ public sealed class AppHost : IMainHost, IDisposable
 
         try
         {
-            transcriber = new GroqTranscriber(
-                config.RequireGroqKey(), requestsPerMinute: GroqTranscriber.RequestsPerMinute(Settings.GroqPlan));
+            transcriber = AiProviders.Transcription.CreateTranscriber(config.RequireKey(AiProviders.Transcription));
         }
         catch (Exception ex)
         {
             Log.Error(ex, "Transcription unavailable");
-            problems.Add("no transcription (Groq key missing)");
+            problems.Add($"no transcription ({AiProviders.Transcription.DisplayName} key missing)");
             transcriber = new FakeTranscriber();
         }
 
         try
         {
-            assistant = new GeminiAssistant(config.RequireGeminiKey(), config.GeminiModel);
+            assistant = new CueAssistant(AiProviders.CreateAnswerModel(config));
         }
         catch (Exception ex)
         {
             Log.Error(ex, "Assistant unavailable");
-            problems.Add("no answers (Gemini key missing)");
+            problems.Add($"no answers ({AiProviders.Answers.DisplayName} key missing)");
         }
 
         _problems = problems;
@@ -262,10 +252,9 @@ public sealed class AppHost : IMainHost, IDisposable
     }
 
     /// <summary>
-    /// A rehearsal (backlog §3): a second Gemini client plays the other party, heard through a
-    /// Gemini or Windows voice on the default output — where the loopback channel picks it up
-    /// like any caller. Its own client, so its thinking-level discovery and temperature never
-    /// touch the cue-note path.
+    /// A rehearsal (backlog §3): a second client of the answer model plays the other party, heard
+    /// through a Gemini or Windows voice on the default output — where the loopback channel picks
+    /// it up like any caller. Its own client, so nothing it does touches the cue-note path.
     /// </summary>
     private MockCall? BuildMock(ContextProfile profile, AppConfig config, MeetingSession session)
     {
@@ -280,26 +269,26 @@ public sealed class AppHost : IMainHost, IDisposable
             return null;
         }
 
-        GeminiAssistant? completion = null;
+        ResilientAnswerModel? completion = null;
         try
         {
-            completion = new GeminiAssistant(config.RequireGeminiKey(), config.GeminiModel);
+            completion = AiProviders.CreateAnswerModel(config);
             var voice = Voices.Create(
-                Settings.MockVoiceEngine, Settings.MockVoiceName, profile.Language, config.GeminiApiKey);
+                Settings.MockVoiceEngine, Settings.MockVoiceName, profile.Language, config.KeyFor(GoogleProvider.Instance));
 
             if (voice is GeminiVoice gemini) gemini.FellBack += OnMockVoiceFellBack;
 
             var mock = new MockCall(profile, completion, voice, session.SettleTranscriptAsync);
             mock.StageChanged += OnMockStageChanged;
             Log.Information("Mock mode on: {Them} is played by {Model}, voice {Voice}",
-                profile.LoopbackLabel, config.GeminiModel, voice.Description);
+                profile.LoopbackLabel, config.AnswerModel, voice.Description);
             return mock;
         }
         catch (Exception ex)
         {
             Log.Error(ex, "Mock mode unavailable");
             completion?.Dispose();
-            _mockProblem = "no one to play the other party (it needs the Gemini key and a voice)";
+            _mockProblem = "no one to play the other party (it needs the answer model's key and a voice)";
             return null;
         }
     }
@@ -339,8 +328,8 @@ public sealed class AppHost : IMainHost, IDisposable
 
         if (micId is null && loopbackId is null) return null;
 
-        return (channel, timeBase) => new WasapiAudioSource(
-            channel, timeBase, deviceId: channel == AudioChannelKind.Mic ? micId : loopbackId);
+        return (channel, timeBase) => WasapiAudioSource.Open(
+            channel, timeBase, channel == AudioChannelKind.Mic ? micId : loopbackId);
     }
 
     private void OnStateChanged(SessionState state) => _overlay.Dispatcher.Invoke(() =>
@@ -506,9 +495,10 @@ public sealed class AppHost : IMainHost, IDisposable
     /// </summary>
     private void PanicHide()
     {
-        _panicked = true;
+        _panic.Hide();
         _main.PanicHide();
-        _overlay.Panic();
+        _overlay.Hide();
+        Log.Information("Panic hide engaged; the overlay stays hidden until the next meeting starts");
     }
 
     /// <summary>The app was launched again while running: it shows itself, as the tray does.</summary>
@@ -517,7 +507,7 @@ public sealed class AppHost : IMainHost, IDisposable
     /// <summary>The main window, asked for: from the tray, or the overlay's settings button.</summary>
     private void OpenMain()
     {
-        _panicked = false;
+        _panic.MainOpened();
         ShowMain();
     }
 
@@ -607,12 +597,13 @@ public sealed class AppHost : IMainHost, IDisposable
         if (StartMeeting(rehearse: false) is { } problem)
         {
             _main.ShowOutcome(problem, problem: true);
-            if (!_panicked) ShowMain();
+            if (_panic.MainMayShow) ShowMain();
         }
     }
 
     public string? StartMeeting(bool rehearse)
     {
+        if (_session.IsStopping) return StillStopping;
         if (_session.IsRunning) return null;
 
         try
@@ -627,6 +618,7 @@ public sealed class AppHost : IMainHost, IDisposable
                 return $"The rehearsal could not start: {_mockProblem ?? "no one to play the other party"}.";
 
             _session.Start();
+            _panic.MeetingStarted();
             _main.Hide();
             _overlay.ShowWithoutActivating();
             _overlay.SetAnswer(_mock is null
@@ -653,6 +645,14 @@ public sealed class AppHost : IMainHost, IDisposable
     {
         if (!_session.IsRunning) return;
 
+        // Pressed again while the transcript is being finished: neither a second stop nor, however
+        // it was meant, the start of a meeting that would mix with this one.
+        if (_session.IsStopping)
+        {
+            _overlay.ShowHint(StillStopping);
+            return;
+        }
+
         try
         {
             _mock?.Cancel();
@@ -663,11 +663,12 @@ public sealed class AppHost : IMainHost, IDisposable
             // The list of past meetings reads the file, which does not yet hold queued writes.
             await _repository.FlushAsync();
 
-            var abandoned = _session.LastAbandoned;
+            var lost = _session.LinesLost;
             _overlay.Hide();
+            _overlay.ShowHint(_hint);
             if (_reloadPending) ReloadConfiguration();
 
-            _main.ShowOutcome("Meeting ended." + Abandoned(abandoned), problem: abandoned > 0);
+            _main.ShowOutcome("Meeting ended." + Missing(lost), problem: lost > 0);
         }
         catch (Exception ex)
         {
@@ -677,18 +678,19 @@ public sealed class AppHost : IMainHost, IDisposable
         finally
         {
             RefreshControls();
-            if (!_panicked) ShowMain();
+            if (_panic.MainMayShow) ShowMain();
             _main.RefreshHome();
         }
     }
 
-    /// <summary>What the last pause or stop could not transcribe in time, if anything.</summary>
-    private string Abandoned() => Abandoned(_session.LastAbandoned);
+    private const string StillStopping =
+        "The last meeting is still finishing its transcript. Start again in a moment.";
 
-    private static string Abandoned(int lines) => lines switch
+    /// <summary>What could not be transcribed, if anything.</summary>
+    private static string Missing(int lines) => lines switch
     {
         0 => "",
-        var n => $" {n} line(s) could not be transcribed in time and are missing from the transcript."
+        var n => $" {n} line(s) could not be transcribed and are missing from the transcript."
     };
 
     /// <summary>
@@ -724,7 +726,7 @@ public sealed class AppHost : IMainHost, IDisposable
                 _overlay.SetAnswer(
                     $"Paused: not listening. The conversation so far is kept. Press Resume or "
                     + $"{Binding(HotkeyAction.TogglePause)} to carry on. Ask still works on what was said."
-                    + Abandoned());
+                    + Missing(_session.LastAbandoned));
             }
         }
         catch (Exception ex)
@@ -818,7 +820,8 @@ public sealed class AppHost : IMainHost, IDisposable
         catch (Exception ex)
         {
             Log.Error(ex, "Ask failed");
-            _overlay.SetAnswer($"- Ask failed: {ex.Message}");
+            // The panel belongs to the newest Ask; an older one has nothing left to say in it.
+            if (ReferenceEquals(_ask, cts)) _overlay.SetAnswer($"- Ask failed: {ex.Message}");
         }
         finally
         {

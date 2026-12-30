@@ -84,6 +84,52 @@ public sealed class ProfileEditor
         else Changed?.Invoke();
     }
 
+    /// <summary>
+    /// A new profile from the sample, or a copy of the one open. Either opens in place of the one
+    /// being edited, so it asks about unsaved edits first, as switching does.
+    /// </summary>
+    public void CreateNew()
+    {
+        if (!MayDiscardEdits()) return;
+        if (_shell.Prompt("Name for the new profile:", "New profile") is not { } name) return;
+
+        if (Host.Profiles.Exists(name))
+        {
+            _shell.Warn($"A profile called “{name}” already exists.");
+            return;
+        }
+
+        var profile = ContextProfile.Sample();
+        profile.Name = ProfileLibrary.Sanitize(name);
+
+        if (!Host.Profiles.Save(profile))
+        {
+            _shell.Warn("Could not write the new profile.");
+            return;
+        }
+
+        Open(profile);
+        _shell.Status($"Created “{profile.Name}”.");
+    }
+
+    /// <inheritdoc cref="CreateNew"/>
+    public void Duplicate()
+    {
+        if (!MayDiscardEdits()) return;
+
+        var current = Editing.Name;
+        if (_shell.Prompt($"Copy “{current}” to:", "Duplicate profile") is not { } name) return;
+
+        if (Host.Profiles.Duplicate(current, name) is not { } copy)
+        {
+            _shell.Warn($"Could not create “{name}” — the name may already be taken.");
+            return;
+        }
+
+        Open(copy);
+        _shell.Status($"Duplicated to “{copy.Name}”.");
+    }
+
     /// <summary>Shows <paramref name="profile"/> for editing and makes it the active one.</summary>
     public void Open(ContextProfile profile)
     {

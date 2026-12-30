@@ -22,6 +22,18 @@ public sealed class WasapiAudioSource(
 
     public string Description { get; private set; } = $"{channel} (not started)";
 
+    /// <summary>
+    /// The live source for a channel. The microphone follows Windows by itself when no device is
+    /// pinned; the loopback channel is opened again whenever the device it should be on changes,
+    /// be it the Windows default or a pinned device that went away or came back.
+    /// </summary>
+    public static IAudioSource Open(AudioChannelKind channel, TimeBase timeBase, string? deviceId = null) =>
+        channel == AudioChannelKind.Mic
+            ? new WasapiAudioSource(channel, timeBase, deviceId: deviceId)
+            : new DeviceFollowingSource(channel,
+                () => AudioDevices.IsActive(deviceId) ? deviceId : AudioDevices.DefaultRenderId(),
+                () => new WasapiAudioSource(channel, timeBase, deviceId: deviceId));
+
     public async IAsyncEnumerable<AudioFrame> ReadAsync(
         [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
     {

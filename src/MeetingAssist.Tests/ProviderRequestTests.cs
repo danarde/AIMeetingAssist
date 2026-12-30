@@ -1,4 +1,5 @@
 using System.Net;
+using System.Text.Json;
 using MeetingAssist.Core.Audio;
 using MeetingAssist.Core.Diagnostics;
 using MeetingAssist.Core.Transcription;
@@ -6,7 +7,7 @@ using MeetingAssist.Core.Transcription;
 namespace MeetingAssist.Tests;
 
 /// <summary>
-/// What the providers on trial against Groq are sent, and how the comparison scores them.
+/// What each transcription provider is sent, and how the comparison scores them.
 /// The request shapes come from each provider's docs; these tests pin them so a refactor of the
 /// shared base cannot quietly change what goes over the wire.
 /// </summary>
@@ -22,6 +23,41 @@ public class ProviderRequestTests
         Language = "en",
         Vocabulary = "Acme Pulse, Power BI, SOC 2"
     };
+
+    [Fact]
+    public async Task Google_gets_the_audio_the_language_and_the_vocabulary_as_json()
+    {
+        var handler = new CapturingHandler(
+            """{"candidates":[{"content":{"parts":[{"text":" Hello "},{"text":"Acme Pulse. "}]}}]}""");
+        using var transcriber = new GeminiTranscriber("test-key", new HttpClient(handler));
+
+        var result = await transcriber.TranscribeAsync(Segment(), Options("gemini-transcribe-1"), default);
+
+        Assert.Equal("https://generativelanguage.googleapis.com/v1beta/models/gemini-transcribe-1:generateContent", handler.Url);
+        Assert.Equal("test-key", handler.Header("x-goog-api-key"));
+        Assert.Equal("Hello Acme Pulse.", result?.Text);
+
+        var body = JsonDocument.Parse(handler.Body).RootElement;
+        var audio = body.GetProperty("contents")[0].GetProperty("parts")[0].GetProperty("inlineData");
+        Assert.Equal("audio/wav", audio.GetProperty("mimeType").GetString());
+        Assert.Equal("RIFF"u8.ToArray(), audio.GetProperty("data").GetBytesFromBase64()[..4]);
+
+        var config = body.GetProperty("generationConfig").GetProperty("audioTranscriptionConfig");
+        Assert.Equal(["en-US"], config.GetProperty("languageCodes").EnumerateArray().Select(l => l.GetString()));
+        Assert.Equal(["Acme Pulse", "Power BI", "SOC 2"],
+            config.GetProperty("customVocabulary").EnumerateArray().Select(t => t.GetString()));
+    }
+
+    [Theory]
+    [InlineData("en", "en-US")]
+    [InlineData("EN-gb", "en-GB")]
+    [InlineData("es", "es-419")]
+    [InlineData("de", "de-DE")]
+    [InlineData("zh", "cmn-Hans-CN")]
+    [InlineData("xx", null)]
+    [InlineData("", null)]
+    public void Google_is_told_the_language_by_its_own_name_or_not_at_all(string profile, string? sent) =>
+        Assert.Equal(sent, GeminiTranscriber.LanguageCode(profile));
 
     [Fact]
     public async Task Xai_gets_a_bearer_key_and_one_keyterm_field_per_term()
@@ -86,6 +122,8 @@ public class ProviderRequestTests
         private readonly Dictionary<string, List<string>> _fields = new();
         private HttpRequestMessage? _request;
 
+        public string Body { get; private set; } = "";
+
         public string? Url => _request?.RequestUri?.ToString();
 
         public string? Header(string name) =>
@@ -96,6 +134,12 @@ public class ProviderRequestTests
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
             _request = request;
+            if (request.Content is not MultipartFormDataContent)
+            {
+                Body = await request.Content!.ReadAsStringAsync(ct);
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body) };
+            }
+
             foreach (var part in (MultipartFormDataContent)request.Content!)
             {
                 var name = part.Headers.ContentDisposition!.Name!.Trim('"');

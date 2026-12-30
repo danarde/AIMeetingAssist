@@ -15,10 +15,11 @@ public partial class OverlayWindow : Window
 {
     private readonly OverlaySettings _settings;
     private string _lastAnswer = "";
-    private bool _panicked;
+    private readonly PanicState _panic;
 
-    public OverlayWindow(OverlaySettings settings)
+    public OverlayWindow(OverlaySettings settings, PanicState panic)
     {
+        _panic = panic;
         _settings = settings;
         InitializeComponent();
 
@@ -243,26 +244,15 @@ public partial class OverlayWindow : Window
         }
     }
 
-    /// <summary>
-    /// FR-8.4: strictly one-way. Once panicked the overlay stays hidden for the life of the
-    /// process, so the panic key can never be the thing that reveals it again.
-    /// </summary>
-    public void Panic()
-    {
-        _panicked = true;
-        Hide();
-        Log.Information("Panic hide engaged; overlay will not reappear this session");
-    }
-
     public void ToggleVisible()
     {
-        if (_panicked) return;
+        if (!_panic.OverlayMayShow) return;
         if (IsVisible) Hide(); else ShowWithoutActivating();
     }
 
     public void ShowWithoutActivating()
     {
-        if (_panicked) return;
+        if (!_panic.OverlayMayShow) return;
         Show();
 
         // Re-anchor after a show: SizeToContent means the height changed while hidden.

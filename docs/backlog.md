@@ -52,9 +52,9 @@ silently, mid-meeting.
 Checked live against both providers on 2026-09-11. Recorded here so a future session does not
 repeat the work.
 
-**Both lists are already being fetched and thrown away.**
-[`ProviderCheck`](../src/MeetingAssist.Core/Configuration/ProviderCheck.cs) calls both providers
-on every "Test" click:
+**Both lists are already being fetched and thrown away.** (As of 2026-09-11. Groq has since been
+removed; the Google half is now `GoogleProvider.CheckAsync`.) `ProviderCheck` called both
+providers on every "Test" click:
 
 - `GroqAsync` does a `GET` on `https://api.groq.com/openai/v1/models` and reads **only the
   status code**. The body is discarded.
@@ -264,7 +264,7 @@ Measured 2026-10-06 `[A]`, for a two-sentence line (first audio / whole stream):
 
 ## 5. The transcript fell behind in a real meeting
 
-State: **Decided**, built 2026-10-07.
+State: **Decided**, built 2026-10-07. It was not enough; replaced by §10 on 2026-12-30.
 
 ### What happened `[A]`
 
@@ -446,7 +446,8 @@ State: **Decided**, built 2026-10-07.
 
 ## 8. Transcription accuracy: trying other providers
 
-State: **On trial** in the spike, 2026-10-07. The app still uses Groq only.
+State: **Closed** 2026-12-29: Google was chosen instead (§10). xAI and ElevenLabs stay in the
+spike's `compare`.
 
 ### What was asked `[A]`
 
@@ -533,11 +534,84 @@ source tree count as one app.
 
 ---
 
+## 10. Google only, and the audit fixes
+
+State: **Built** 2026-12-30.
+
+### What was asked `[A]`
+
+- An audit of the whole app. In a long meeting, Ask had answered about something said ten
+  minutes or more before.
+- One Google key for everything, and better models such as Gemini Helium.
+- Changing provider or model later must stay easy.
+- The key gets a name of its own, so it is not confused with those of other projects.
+- Every bug found is fixed and covered by a test, and no test needs a real key.
+
+### Why it answered on old speech
+
+The app sent one request per line, about 1,244 an hour in a real meeting. Any limit below that
+made a queue which only grew. §5 sent the newest line first, which helped but did not remove
+the queue: replaying that meeting at Groq's free pace, the median Ask had 41% of the last minute.
+
+### Built `[D]`
+
+- **Lines are joined** into about 530 requests an hour (FR-4.12). In the same replay on Google's
+  free per-minute limit every Ask had all of the last minute.
+- **Failed lines are kept** and sent again (FR-4.7). They used to be dropped as silence.
+- **An answer has a time limit and a backup model** (FR-6.13).
+- **`Core/Providers`** is the one place that says which company does what (development.md).
+- **The key** is read from `AI_MEETING_ASSIST_GEMINI_API_KEY`, else from the app's store. The
+  general `GEMINI_API_KEY` is no longer read.
+- **Starting during a stop** is refused until the last meeting's transcript is finished; it used
+  to mix the two meetings.
+- **Audio devices**: the loopback follows a changed Windows output, a lost device is retried for
+  as long as the meeting runs, and what was heard before a device failed is still transcribed.
+- **Windows**: the overlay comes back for the next meeting after a panic hide, New and Duplicate
+  ask before dropping edits, and a pinned device that is unplugged stays pinned.
+- `profile.sample.json` was not valid JSON.
+
+### Why the tests had not caught it
+
+All 222 passed. They tested each part alone, with a provider that answered at once, and the Ask
+tests put finished lines straight into the transcript. Nothing compared what was said with what
+the model was sent, over time, with a limit in the way. One test even asserted that a failed line
+is dropped. `LongMeetingTests` now does that comparison, and holds the same meeting the old way
+to prove that the test can fail.
+
+### Checked live, 2026-12-30, paid key (Tier 1)
+
+An invented hour-long meeting with the question asked last, 8 Asks per model through the app's
+own answer code. Times are the median, with the slowest in brackets.
+
+| Model | Right | First text | Done |
+|---|---|---|---|
+| `gemini-helium`, thinking minimal (default) | 8 of 8 | 1.6 s (3.2) | 1.6 s (3.4) |
+| `gemini-helium`, thinking low | 8 of 8 | 1.5 s (1.9) | 1.7 s (2.4) |
+| `gemini-3.8-flash`, thinking low | 8 of 8 | 1.7 s (1.8) | 1.8 s (2.1) |
+| `gemini-3.5-flash-lite`, thinking minimal (backup) | 8 of 8 | 0.5 s (0.7) | 0.6 s (0.7) |
+
+- Six harder questions (arithmetic, a fact said only in the meeting, a false claim, two with no
+  known answer): every model got all six right and none invented a figure. Helium adds supporting
+  points, some only loosely related; Flash-Lite says just the answer.
+- Audio to answer through `MeetingSession`, two synthetic voices in real time: 4 of 4 Asks right,
+  1.5 to 2.1 s from the press to the finished notes, no line lost.
+- Transcription of `call1`: 24 lines in 3 requests, 8.4% word errors joined and 8.8% one by one.
+
+### Open `[P]`
+
+- Not tried: a real meeting, and switching a real headset during one.
+- Joining can put a line a few seconds out of order when both sides talk over each other: 76 of
+  973 in the real meeting.
+- The first paid tier allows 1,500 transcription requests a day, nearly three hours of meetings.
+
+---
+
 ## Done
 
 Entries move here with the commit that closed them, so the reasoning stays findable after
 the code stops showing it.
 
+- **§10 Google only, and the audit fixes**: built 2026-12-30.
 - **§7 Generic meetings, profiles written with AI**: built 2026-10-07.
 - **§6 A main window**: built 2026-10-07, History and export the same day.
 - **§5 The transcript fell behind**: built 2026-10-07.

@@ -1,6 +1,5 @@
 using System.Globalization;
 using System.Net;
-using System.Net.Http.Headers;
 using System.Text.RegularExpressions;
 using MeetingAssist.Core.Audio;
 using Serilog;
@@ -8,9 +7,9 @@ using Serilog;
 namespace MeetingAssist.Core.Transcription;
 
 /// <summary>
-/// A provider that takes one segment as a multipart upload and answers with its text. Every
-/// batch provider we use has that shape, so the pacing, timeout and retry rules live here once
-/// and a provider only says how to build its form and read its answer.
+/// A provider that takes one piece of audio per HTTP request and answers with its text. The
+/// pacing, timeout and retry rules live here once, and a provider only says how to build its
+/// request and read its answer.
 /// </summary>
 public abstract partial class HttpTranscriber : ITranscriber, IDisposable
 {
@@ -19,7 +18,7 @@ public abstract partial class HttpTranscriber : ITranscriber, IDisposable
     protected HttpTranscriber(string apiKey, string keyName, HttpClient? http, RateLimiter limiter)
     {
         if (string.IsNullOrWhiteSpace(apiKey))
-            throw new ArgumentException($"The API key is empty. Set {keyName}.", nameof(apiKey));
+            throw new ArgumentException($"The API key is empty: {keyName}.", nameof(apiKey));
 
         _ownsHttp = http is null;
         Http = http ?? new HttpClient();
@@ -37,10 +36,14 @@ public abstract partial class HttpTranscriber : ITranscriber, IDisposable
 
     public abstract string Name { get; }
 
-    protected abstract string Endpoint { get; }
+    protected abstract string Endpoint(TranscriptionOptions options);
 
-    /// <summary>Everything but the audio, which is added first as <c>file</c>.</summary>
-    protected abstract void AddFields(MultipartFormDataContent form, TranscriptionOptions options);
+    /// <summary>The request body, built anew for each attempt: a sent one cannot be sent again.</summary>
+    protected abstract HttpContent BuildContent(byte[] wav, TranscriptionOptions options);
+
+    /// <summary>The transcript in the provider's answer; empty when it heard no words.</summary>
+    protected virtual string ReadText(System.Text.Json.JsonElement root) =>
+        root.TryGetProperty("text", out var t) ? t.GetString() ?? "" : "";
 
     /// <summary>The audio length the provider reports, when it reports one.</summary>
     protected virtual double? ReadDuration(System.Text.Json.JsonElement root) =>
@@ -76,13 +79,8 @@ public abstract partial class HttpTranscriber : ITranscriber, IDisposable
                 // backlog that caused it.
                 cts.CancelAfter(options.Timeout);
 
-                using var form = new MultipartFormDataContent();
-                var file = new ByteArrayContent(wav);
-                file.Headers.ContentType = new MediaTypeHeaderValue("audio/wav");
-                form.Add(file, "file", "chunk.wav");
-                AddFields(form, options);
-
-                using var response = await Http.PostAsync(Endpoint, form, cts.Token).ConfigureAwait(false);
+                using var content = BuildContent(wav, options);
+                using var response = await Http.PostAsync(Endpoint(options), content, cts.Token).ConfigureAwait(false);
                 var body = await response.Content.ReadAsStringAsync(cts.Token).ConfigureAwait(false);
 
                 if (!response.IsSuccessStatusCode)
@@ -92,7 +90,8 @@ public abstract partial class HttpTranscriber : ITranscriber, IDisposable
                         Log.Warning("{Provider} {Status} for segment {Id}: {Body}",
                             Name, (int)response.StatusCode, segment.Id.ToString()[..8], Truncate(body, 300));
                         AttemptCompleted?.Invoke(false);
-                        return null;
+                        throw new TranscriptionException(
+                            $"{Name} answered {(int)response.StatusCode}", IsPermanent(response.StatusCode, body));
                     }
 
                     // A 429 means the pacer's model of the budget is behind the server's —
@@ -113,10 +112,8 @@ public abstract partial class HttpTranscriber : ITranscriber, IDisposable
                 }
 
                 using var doc = System.Text.Json.JsonDocument.Parse(body);
-                var text = doc.RootElement.TryGetProperty("text", out var t) ? t.GetString() ?? "" : "";
+                var text = ReadText(doc.RootElement).Trim();
                 var duration = ReadDuration(doc.RootElement);
-
-                text = text.Trim();
 
                 // Reported healthy even when the text is empty: the provider answered, and a
                 // silent two seconds is a correct answer rather than a failure.
@@ -128,6 +125,10 @@ public abstract partial class HttpTranscriber : ITranscriber, IDisposable
             {
                 throw;
             }
+            catch (TranscriptionException)
+            {
+                throw;
+            }
             catch (Exception ex) when (attempt < options.MaxAttempts)
             {
                 Log.Debug(ex, "{Provider} attempt {Attempt} failed for segment {Id}",
@@ -136,25 +137,36 @@ public abstract partial class HttpTranscriber : ITranscriber, IDisposable
             }
             catch (Exception ex)
             {
-                // A failing provider must not stop capture (spec FR-4.8) — log and drop the chunk.
+                // A failing provider must not stop capture (spec FR-4.8). The caller keeps the
+                // audio and sends it again later.
                 Log.Warning(ex, "{Provider} gave up on segment {Id} after {Attempts} attempts",
                     Name, segment.Id.ToString()[..8], options.MaxAttempts);
                 AttemptCompleted?.Invoke(false);
-                return null;
+                throw new TranscriptionException($"{Name} did not answer", isPermanent: false, ex);
             }
         }
 
         AttemptCompleted?.Invoke(false);
-        return null;
+        throw new TranscriptionException($"{Name} was not asked: MaxAttempts is {options.MaxAttempts}", isPermanent: false);
     }
+
+    /// <summary>
+    /// The audio itself is at fault, so sending it again cannot help. A key, model or quota problem
+    /// says nothing about the audio, which is kept. Google answers a wrong key with a 400, the
+    /// same code as bad audio, so that one is told apart by its wording.
+    /// </summary>
+    private static bool IsPermanent(HttpStatusCode code, string body) =>
+        (int)code is 400 or 413 or 415 or 422
+        && !body.Contains("API_KEY", StringComparison.OrdinalIgnoreCase)
+        && !body.Contains("API key", StringComparison.OrdinalIgnoreCase);
 
     private static bool IsRetryable(HttpStatusCode code) =>
         code == HttpStatusCode.TooManyRequests || (int)code >= 500;
 
     /// <summary>
-    /// How long the server asked us to wait. A <c>retry-after</c> header first; Groq also states
-    /// the delay in the error body ("Please try again in 3s"), which is parsed as a fallback so
-    /// a missing header does not cost us the hint.
+    /// How long the server asked us to wait. A <c>retry-after</c> header first; Google states the
+    /// delay in the error body instead ("Please retry in 34.07s"), and others write "try again
+    /// in 3s", so the body is read when there is no header.
     /// </summary>
     private static TimeSpan? RetryAfter(HttpResponseMessage response, string body)
     {
@@ -177,16 +189,16 @@ public abstract partial class HttpTranscriber : ITranscriber, IDisposable
         return seconds > 0 ? TimeSpan.FromSeconds(seconds) : null;
     }
 
-    /// <summary>Matches "try again in 3s", "try again in 1m30s", "try again in 2.5s".</summary>
-    [GeneratedRegex(@"try again in\s*(?:(?<m>[\d.]+)m)?(?:(?<s>[\d.]+)s)?", RegexOptions.IgnoreCase)]
+    /// <summary>Matches "retry in 34.07s", "try again in 3s", "try again in 1m30s".</summary>
+    [GeneratedRegex(@"(?:re)?try(?: again)? in\s*(?:(?<m>[\d.]+)m)?(?:(?<s>[\d.]+)s)?", RegexOptions.IgnoreCase)]
     private static partial Regex RetryHint();
 
     /// <summary>
-    /// A server can name a delay longer than the chunk is worth waiting for. Past this the
-    /// segment is better dropped than allowed to stall the pipeline behind it.
+    /// A server can name a delay far longer than it is worth holding a place for: hours, when a
+    /// daily quota is used up. Past this the request gives its place back; its audio is kept.
     /// </summary>
     private static TimeSpan Cap(TimeSpan delay) =>
-        delay > TimeSpan.FromSeconds(30) ? TimeSpan.FromSeconds(30) : delay;
+        delay > TimeSpan.FromSeconds(10) ? TimeSpan.FromSeconds(10) : delay;
 
     private static Task BackoffAsync(int attempt, CancellationToken ct)
     {

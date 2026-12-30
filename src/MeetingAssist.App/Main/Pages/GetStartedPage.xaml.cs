@@ -2,6 +2,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using MeetingAssist.Core.Configuration;
+using MeetingAssist.Core.Providers;
 
 namespace MeetingAssist.App.Main.Pages;
 
@@ -34,12 +35,21 @@ public partial class GetStartedPage : UserControl
         }
 
         var config = AppConfig.From(Host.Secrets);
-        ShowDone(GroqStep, Walkthrough.KeyStatus("Groq", !string.IsNullOrWhiteSpace(config.GroqApiKey)));
-        ShowDone(GeminiStep, Walkthrough.KeyStatus("Gemini", !string.IsNullOrWhiteSpace(config.GeminiApiKey)));
+        KeysTitle.Text = AiProviders.InUse.Count == 1 ? "Add your key" : "Add your keys";
+        KeyList.ItemsSource = AiProviders.InUse.Select(p =>
+        {
+            var (text, done) = Walkthrough.KeyStatus(p.DisplayName, config.KeyFor(p) is not null);
+            var job = AiProviders.JobsOf(p);
+            return new KeyRow(p.DisplayName, char.ToUpperInvariant(job[0]) + job[1..] + ".", p.KeysUrl,
+                (done ? "✓  " : "") + text, (Brush)FindResource(done ? "Ok" : "Muted"));
+        }).ToList();
         ShowDone(ProfileStep, Walkthrough.ProfileStatus(Host.Profiles.Load(Host.Settings.ProfileName)));
 
         FirstMeetingList.ItemsSource = Walkthrough.FirstMeeting(Host.Hotkeys.Bindings, Host.FailedHotkeys);
     }
+
+    /// <summary>One provider's line in step two.</summary>
+    private sealed record KeyRow(string Service, string Job, string KeysUrl, string Status, Brush Colour);
 
     private void ShowStep(int step)
     {

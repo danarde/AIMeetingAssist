@@ -1,41 +1,63 @@
-using System.Windows;
 using System.Windows.Controls;
 using MeetingAssist.Core.Configuration;
-using MeetingAssist.Core.Transcription;
+using MeetingAssist.Core.Providers;
 
 namespace MeetingAssist.App.Main.Pages;
 
+/// <summary>
+/// Built from <see cref="AiProviders"/>: one key box per provider in use, so a change of provider
+/// changes this page without editing it.
+/// </summary>
 public partial class KeysPage : UserControl, ISettingsPage
 {
     private readonly IShell _shell;
+    private readonly List<ProviderKeyBox> _keys;
 
     public KeysPage(IShell shell)
     {
         _shell = shell;
         InitializeComponent();
+
+        Lead.Text = string.Join(" ", AiProviders.InUse.Select(p => $"{p.DisplayName} {AiProviders.JobsOf(p)}."));
+
+        _keys = [.. AiProviders.InUse.Select(p => new ProviderKeyBox(p, Host.Secrets, () => ModelsOf(p)))];
+        foreach (var box in _keys) KeyBoxes.Children.Add(box);
     }
 
     private IMainHost Host => _shell.Host;
 
-    /// <summary>The Gemini key a test should use: the one typed here, else the one stored.</summary>
-    public string? GeminiKeyToTest =>
-        GeminiKey.Password is { Length: > 0 } typed ? typed : Host.Secrets.Get(SecretStore.GeminiApiKey);
+    /// <summary>The key to test a provider with: typed here, else the one a meeting would use.</summary>
+    public string? KeyToTest(IAiProvider provider) =>
+        _keys.FirstOrDefault(k => k.Provider.Id == provider.Id) is { } box
+            ? box.KeyToTest
+            : AppConfig.From(Host.Secrets).KeyFor(provider);
 
-    private string? GroqKeyToTest =>
-        GroqKey.Password is { Length: > 0 } typed ? typed : Host.Secrets.Get(SecretStore.GroqApiKey);
+    /// <summary>The models typed now that belong to a provider; an empty box is its default.</summary>
+    private IReadOnlyCollection<string> ModelsOf(IAiProvider provider)
+    {
+        var models = new List<string>();
+        if (provider.Id == AiProviders.Transcription.Id)
+            models.Add(Typed(TranscriptionModel, AiProviders.Transcription.DefaultTranscriptionModel));
+        if (provider.Id == AiProviders.Answers.Id)
+        {
+            models.Add(Typed(AnswerModel, AiProviders.Answers.DefaultAnswerModel));
+            var backup = Typed(BackupModel, AiProviders.Answers.DefaultBackupModel ?? "");
+            if (!backup.Equals(AppConfig.NoBackup, StringComparison.OrdinalIgnoreCase)) models.Add(backup);
+        }
+        return models;
+
+        static string Typed(TextBox box, string fallback) =>
+            string.IsNullOrWhiteSpace(box.Text) ? fallback : box.Text.Trim();
+    }
 
     public void Load()
     {
-        // A saved key leaves its box: what is stored is shown masked below it instead.
-        GroqKey.Clear();
-        GeminiKey.Clear();
+        foreach (var box in _keys) box.Load();
 
-        GroqCurrent.Text = $"Stored: {SecretStore.Mask(Host.Secrets.Get(SecretStore.GroqApiKey))}";
-        GroqPlanPicker.SelectedIndex = Host.Settings.GroqPlan == GroqPlan.Developer ? 1 : 0;
-        GeminiCurrent.Text = $"Stored: {SecretStore.Mask(Host.Secrets.Get(SecretStore.GeminiApiKey))}";
-
-        GeminiModel.Text = Host.Secrets.Get(SecretStore.GeminiModel) ?? AppConfig.DefaultGeminiModel;
-        SttModel.Text = Host.Secrets.Get(SecretStore.SttModel) ?? "whisper-large-v3-turbo";
+        AnswerModel.Text = Host.Secrets.Get(AppConfig.AnswerModelName) ?? AiProviders.Answers.DefaultAnswerModel;
+        BackupModel.Text = Host.Secrets.Get(AppConfig.BackupModelName) ?? AiProviders.Answers.DefaultBackupModel ?? AppConfig.NoBackup;
+        TranscriptionModel.Text = Host.Secrets.Get(AppConfig.TranscriptionModelName)
+                                  ?? AiProviders.Transcription.DefaultTranscriptionModel;
 
         KeyNotice.Text = Host.Secrets.Migration switch
         {
@@ -46,54 +68,17 @@ public partial class KeysPage : UserControl, ISettingsPage
                 + "did not complete. Delete it once the keys here are working.",
             _ => ""
         };
-
-        foreach (var (name, box) in new[]
-                 {
-                     ("GROQ_API_KEY", GroqStatus),
-                     ("GEMINI_API_KEY", GeminiStatus)
-                 })
-        {
-            if (Environment.GetEnvironmentVariable(name) is { Length: > 0 })
-                box.Text = $"{name} is set and overrides this";
-        }
     }
 
     public void Save()
     {
-        // An empty box means "keep what is stored", not "delete the key": otherwise opening the
-        // window and pressing Save would wipe both keys.
-        if (GroqKey.Password is { Length: > 0 } groq) Host.Secrets.Set(SecretStore.GroqApiKey, groq);
-        if (GeminiKey.Password is { Length: > 0 } gemini) Host.Secrets.Set(SecretStore.GeminiApiKey, gemini);
+        foreach (var box in _keys) box.Save();
 
-        Host.Secrets.Set(SecretStore.GeminiModel, GeminiModel.Text);
-        Host.Secrets.Set(SecretStore.SttModel, SttModel.Text);
+        AppConfig.StoreModel(Host.Secrets, AppConfig.AnswerModelName, AnswerModel.Text, AiProviders.Answers.DefaultAnswerModel);
+        AppConfig.StoreModel(Host.Secrets, AppConfig.BackupModelName, BackupModel.Text, AiProviders.Answers.DefaultBackupModel);
+        AppConfig.StoreModel(Host.Secrets, AppConfig.TranscriptionModelName, TranscriptionModel.Text,
+            AiProviders.Transcription.DefaultTranscriptionModel);
 
         if (!Host.Secrets.Save()) _shell.Warn("Could not write the encrypted key store.");
-
-        Host.Settings.GroqPlan = GroqPlanPicker.SelectedIndex == 1 ? GroqPlan.Developer : GroqPlan.Free;
-    }
-
-    private async void OnTestGroq(object sender, RoutedEventArgs e)
-    {
-        var key = GroqKeyToTest;
-        await RunCheck(GroqStatus, () => ProviderCheck.GroqAsync(key));
-    }
-
-    private async void OnTestGemini(object sender, RoutedEventArgs e)
-    {
-        var key = GeminiKeyToTest;
-        var model = GeminiModel.Text.Trim();
-        await RunCheck(GeminiStatus, () => ProviderCheck.GeminiAsync(key, model));
-    }
-
-    private static async Task RunCheck(TextBlock status, Func<Task<ProviderStatus>> check)
-    {
-        status.Text = "Checking…";
-        status.Foreground = Palette.Of("Accent");
-
-        var result = await check();
-
-        status.Text = result.Detail;
-        status.Foreground = Palette.Of(result.Ok ? "Ok" : "Bad");
     }
 }

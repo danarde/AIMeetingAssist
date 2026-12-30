@@ -16,7 +16,7 @@ namespace MeetingAssist.Tests;
 /// own behaviour, so a later refactor cannot quietly turn a handled failure into a blank
 /// overlay mid-meeting.
 /// </summary>
-public class GeminiAssistantTests
+public class GeminiAnswerModelTests
 {
     private static AssistRequest Request() =>
         new(ContextProfile.Sample(), [], [
@@ -34,7 +34,7 @@ public class GeminiAssistantTests
         // A blank panel mid-meeting is the failure that actually hurts (spec FR-6.6), and this
         // fallback is the only thing standing between an empty response and exactly that.
         var chat = new ScriptedChatClient(Step.Streams(), Step.Streams());
-        using var assistant = new GeminiAssistant(chat, "test-model");
+        using var assistant = new CueAssistant(new ResilientAnswerModel(new GeminiAnswerModel(chat, "test-model")));
 
         var text = await Collect(assistant.AskAsync(Request(), default));
 
@@ -51,7 +51,7 @@ public class GeminiAssistantTests
         // Gemini 3 thinks by default, which measured at seconds to first token and a truncated
         // answer (spec FR-6.9). The lowest level is the one that keeps an Ask inside budget.
         var chat = new ScriptedChatClient(Step.Streams("- answer"));
-        using var assistant = new GeminiAssistant(chat, "test-model");
+        using var assistant = new CueAssistant(new ResilientAnswerModel(new GeminiAnswerModel(chat, "test-model")));
 
         await Collect(assistant.AskAsync(Request(), default));
 
@@ -65,7 +65,7 @@ public class GeminiAssistantTests
         // medium default, so the retry asks for low instead — and the user sees an ordinary
         // answer, not an error.
         var chat = new ScriptedChatClient(Step.Throws(Rejected()), Step.Streams("- real ", "answer"));
-        using var assistant = new GeminiAssistant(chat, "test-model");
+        using var assistant = new CueAssistant(new ResilientAnswerModel(new GeminiAnswerModel(chat, "test-model")));
 
         var text = await Collect(assistant.AskAsync(Request(), default));
 
@@ -82,7 +82,7 @@ public class GeminiAssistantTests
             Step.Throws(Rejected()),
             Step.Streams("- first"),
             Step.Streams("- second"));
-        using var assistant = new GeminiAssistant(chat, "test-model");
+        using var assistant = new CueAssistant(new ResilientAnswerModel(new GeminiAnswerModel(chat, "test-model")));
 
         await Collect(assistant.AskAsync(Request(), default));
         var text = await Collect(assistant.AskAsync(Request(), default));
@@ -95,20 +95,31 @@ public class GeminiAssistantTests
     [Fact]
     public async Task A_model_that_rejects_every_level_ends_up_with_no_thinking_config()
     {
-        // The last resort is the model's own default: slower, but an answer. That Ask has used
-        // its one retry on discovery, so it says so; the next one goes through.
+        // The last resort is the model's own default: slower, but an answer, and in the same Ask.
+        // It used to spend the Ask's only retry on the discovery and answer nothing.
         var chat = new ScriptedChatClient(
             Step.Throws(Rejected()),
             Step.Throws(Rejected()),
             Step.Streams("- answer"));
-        using var assistant = new GeminiAssistant(chat, "test-model");
+        using var assistant = new CueAssistant(new ResilientAnswerModel(new GeminiAnswerModel(chat, "test-model")));
 
-        var first = await Collect(assistant.AskAsync(Request(), default));
-        var second = await Collect(assistant.AskAsync(Request(), default));
+        var text = await Collect(assistant.AskAsync(Request(), default));
 
-        Assert.Equal(NoAnswer, first);
-        Assert.Equal("- answer", second);
+        Assert.Equal("- answer", text);
         Assert.Equal([ThinkingLevel.Minimal, ThinkingLevel.Low, null], chat.Calls.Select(c => c.Thinking));
+    }
+
+    [Theory]
+    [InlineData("API key not valid. Please pass a valid API key.", "refusing the key")]
+    [InlineData("You exceeded your current quota, please check your plan", "over this key's quota")]
+    [InlineData("The model is overloaded. Please try again later.", "overloaded")]
+    [InlineData("models/gemini-x is not found for API version v1beta", "not a model this key can use")]
+    [InlineData("something new", "failing")]
+    public void Googles_errors_become_something_the_user_can_act_on(string error, string expected)
+    {
+        using var model = new GeminiAnswerModel(new ScriptedChatClient(), "test-model");
+
+        Assert.Contains(expected, model.Explain(new InvalidOperationException(error)));
     }
 
     private static async Task<string> Collect(IAsyncEnumerable<string> chunks)

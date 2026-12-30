@@ -30,9 +30,9 @@ public sealed class ContextProfile
     public string Questions { get; set; } = "";
 
     /// <summary>
-    /// Manually written vocabulary for Whisper's `prompt` parameter (spec D9). Proper nouns,
-    /// product names, jargon, attendee names. Hard cap ~224 tokens — longer is silently
-    /// truncated by the API. Never contains prior transcript (spec D10).
+    /// Manually written vocabulary the transcriber is told to expect (spec D9), separated by
+    /// commas or new lines: proper nouns, product names, jargon, attendee names. Never contains
+    /// prior transcript (spec D10).
     /// </summary>
     public string Vocabulary { get; set; } = "";
 

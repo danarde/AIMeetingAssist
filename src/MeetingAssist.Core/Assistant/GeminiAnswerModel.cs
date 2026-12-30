@@ -2,48 +2,17 @@ using Google.GenAI;
 using GenerateContentConfig = Google.GenAI.Types.GenerateContentConfig;
 using ThinkingConfig = Google.GenAI.Types.ThinkingConfig;
 using ThinkingLevel = Google.GenAI.Types.ThinkingLevel;
-using MeetingAssist.Core.Profiles;
-using MeetingAssist.Core.Transcription;
 using Microsoft.Extensions.AI;
 using Serilog;
 
 namespace MeetingAssist.Core.Assistant;
 
-public sealed record AssistRequest(
-    ContextProfile Profile,
-    IReadOnlyList<TranscriptSegment> History,
-    IReadOnlyList<TranscriptSegment> Focus,
-    string? StyleTemplate = null);
-
-public sealed record AssistUsage(long? InputTokens, long? OutputTokens, long? TotalTokens);
-
-public interface IAssistant
-{
-    string Name { get; }
-    string ModelId { get; }
-    IAsyncEnumerable<string> AskAsync(AssistRequest request, CancellationToken ct);
-    AssistUsage? LastUsage { get; }
-}
-
-/// <summary>
-/// One system + user exchange, streamed. The cue-note path is built on it, and so is the mock
-/// counterpart, which needs the same model, retry and thinking-level handling but its own
-/// prompt and a livelier temperature.
-/// </summary>
-public interface ICompletion
-{
-    /// <summary>Yields nothing at all when the model produced nothing, even after the retry.</summary>
-    IAsyncEnumerable<string> CompleteAsync(string system, string user, float temperature, CancellationToken ct);
-}
-
 /// <summary>
 /// Gemini through the official <c>Google.GenAI</c> SDK, consumed as
-/// <see cref="IChatClient"/> (spec D17). Using the Microsoft.Extensions.AI abstraction means
-/// swapping to OpenAI, Groq or Anthropic is a change of registration, not of this call site —
-/// while the underlying <see cref="Client"/> stays available for Gemini-specific features
-/// (safety settings, thinking config) if they are ever needed.
+/// <see cref="IChatClient"/> (spec D17). Only what is particular to Gemini lives here: its
+/// thinking levels and how it words its errors. Another provider is another class like this one.
 /// </summary>
-public sealed class GeminiAssistant : IAssistant, ICompletion, IDisposable
+public sealed class GeminiAnswerModel : IAnswerModel, IDisposable
 {
     private readonly Client? _client;
     private readonly IChatClient _chat;
@@ -57,13 +26,13 @@ public sealed class GeminiAssistant : IAssistant, ICompletion, IDisposable
     private ThinkingLevel? _thinking;
 
     /// <summary>Thinking at the lowest level the model allows (spec FR-6.9).</summary>
-    public GeminiAssistant(string apiKey, string modelId) : this(apiKey, modelId, ThinkingLevel.Minimal) { }
+    public GeminiAnswerModel(string apiKey, string modelId) : this(apiKey, modelId, ThinkingLevel.Minimal) { }
 
     /// <param name="thinkingLevel">Null sends no thinking config, leaving the model's default.</param>
-    public GeminiAssistant(string apiKey, string modelId, ThinkingLevel? thinkingLevel)
+    public GeminiAnswerModel(string apiKey, string modelId, ThinkingLevel? thinkingLevel)
     {
         if (string.IsNullOrWhiteSpace(apiKey))
-            throw new ArgumentException("Gemini API key is empty. Set GEMINI_API_KEY.", nameof(apiKey));
+            throw new ArgumentException("The Google Gemini key is empty.", nameof(apiKey));
 
         ModelId = modelId;
         _thinking = thinkingLevel;
@@ -72,22 +41,20 @@ public sealed class GeminiAssistant : IAssistant, ICompletion, IDisposable
     }
 
     /// <summary>
-    /// Supplies the chat client directly instead of building one from a key, so the retry and
-    /// thinking-config recovery below can be exercised without a network. Mirrors
-    /// <see cref="Transcription.GroqTranscriber"/>'s injectable <c>HttpClient</c>; as there, an
-    /// injected client belongs to the caller and is not disposed here.
+    /// Supplies the chat client directly instead of building one from a key, so the thinking-config
+    /// recovery below can be exercised without a network. An injected client belongs to the
+    /// caller and is not disposed here.
     /// </summary>
-    public GeminiAssistant(IChatClient chat, string modelId) : this(chat, modelId, ThinkingLevel.Minimal) { }
+    public GeminiAnswerModel(IChatClient chat, string modelId) : this(chat, modelId, ThinkingLevel.Minimal) { }
 
-    /// <inheritdoc cref="GeminiAssistant(IChatClient, string)"/>
-    public GeminiAssistant(IChatClient chat, string modelId, ThinkingLevel? thinkingLevel)
+    /// <inheritdoc cref="GeminiAnswerModel(IChatClient, string)"/>
+    public GeminiAnswerModel(IChatClient chat, string modelId, ThinkingLevel? thinkingLevel)
     {
         ModelId = modelId;
         _thinking = thinkingLevel;
         _chat = chat;
     }
 
-    public string Name => "gemini";
     public string ModelId { get; }
 
     /// <summary>The level sent on the next request, after any step-down; null when none is sent.</summary>
@@ -95,57 +62,25 @@ public sealed class GeminiAssistant : IAssistant, ICompletion, IDisposable
 
     public AssistUsage? LastUsage { get; private set; }
 
-    /// <summary>Low, so cue notes stay close to the context rather than improvising.</summary>
-    private const float AnswerTemperature = 0.3f;
-
-    public async IAsyncEnumerable<string> AskAsync(
-        AssistRequest request,
-        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
-    {
-        var produced = false;
-
-        // Stable prefix first, volatile content second — see PromptBuilder.
-        await foreach (var chunk in CompleteAsync(
-                           PromptBuilder.BuildSystem(request.Profile, request.StyleTemplate),
-                           PromptBuilder.BuildUser(request.History, request.Focus, request.Profile),
-                           AnswerTemperature, ct).ConfigureAwait(false))
-        {
-            produced = true;
-            yield return chunk;
-        }
-
-        // A blank panel mid-meeting is the failure that actually hurts (spec FR-6.6).
-        if (!produced) yield return "- No answer — press Ask again";
-    }
-
+    /// <summary>
+    /// Asks once. A thinking level the model refuses is not a failed answer: it is stepped down
+    /// and the same question asked again, so the user never pays for the discovery with an Ask.
+    /// </summary>
     public async IAsyncEnumerable<string> CompleteAsync(
         string system,
         string user,
         float temperature,
         [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
     {
-        var messages = new List<ChatMessage>
+        List<ChatMessage> messages = [new(ChatRole.System, system), new(ChatRole.User, user)];
+
+        while (true)
         {
-            new(ChatRole.System, system),
-            new(ChatRole.User, user)
-        };
+            var asked = _thinking;
+            await foreach (var chunk in StreamOnceAsync(messages, temperature, ct).ConfigureAwait(false))
+                yield return chunk;
 
-        var produced = false;
-
-        await foreach (var chunk in StreamOnceAsync(messages, temperature, ct).ConfigureAwait(false))
-        {
-            produced = true;
-            yield return chunk;
-        }
-
-        if (produced) yield break;
-
-        // Empty, blocked, or the thinking config was rejected and has now been disabled.
-        // One retry; what to show when that fails too is the caller's decision.
-        Log.Warning("Assistant returned nothing; retrying once");
-        await foreach (var chunk in StreamOnceAsync(messages, temperature, ct).ConfigureAwait(false))
-        {
-            yield return chunk;
+            if (Equals(asked, _thinking)) yield break;
         }
     }
 
@@ -157,7 +92,9 @@ public sealed class GeminiAssistant : IAssistant, ICompletion, IDisposable
         var options = new ChatOptions
         {
             Temperature = temperature,
-            MaxOutputTokens = 512
+            // Room for the model's own reasoning, which counts against this; how long the notes are
+            // is the prompt's business. At 512 a model that thought first was cut off mid-note.
+            MaxOutputTokens = 2048
         };
 
         // Gemini 3.x models think by default, and for this workload that is pure loss:
@@ -249,6 +186,20 @@ public sealed class GeminiAssistant : IAssistant, ICompletion, IDisposable
         ex.Message.Contains("invalid argument", StringComparison.OrdinalIgnoreCase)
         || ex.Message.Contains("INVALID_ARGUMENT", StringComparison.Ordinal)
         || ex.Message.Contains("thinking", StringComparison.OrdinalIgnoreCase);
+
+    /// <inheritdoc/>
+    public string Explain(Exception error)
+    {
+        var message = error.Message;
+        bool Says(params string[] words) => words.Any(w => message.Contains(w, StringComparison.OrdinalIgnoreCase));
+
+        if (Says("API key not valid", "API_KEY_INVALID", "PERMISSION_DENIED")) return "refusing the key; check it on the Keys page";
+        if (Says("quota", "RESOURCE_EXHAUSTED")) return "over this key's quota";
+        if (Says("overloaded", "high demand", "UNAVAILABLE")) return "overloaded at Google";
+        if (Says("not found", "NOT_FOUND")) return "not a model this key can use; check it on the Keys page";
+        if (error is HttpRequestException or IOException) return "out of reach; check the network";
+        return "failing (the log has the reason)";
+    }
 
     public void Dispose()
     {

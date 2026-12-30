@@ -72,13 +72,41 @@ In PowerShell use `$env:APPDATA`, not `%APPDATA%`; the latter is cmd syntax and 
 through literally.
 
 **Keys** are encrypted at rest and never written to the log. Environment variables
-(`GROQ_API_KEY`, `GEMINI_API_KEY`, `GEMINI_MODEL`, `GROQ_STT_MODEL`) override the stored values,
-which is the convenient way to A/B a setting for one run. A plaintext `secrets.local.json` left
+(`AI_MEETING_ASSIST_GEMINI_API_KEY`, `MA_ANSWER_MODEL`, `MA_BACKUP_MODEL`, `MA_STT_MODEL`)
+override the stored values, which is the convenient way to A/B a setting for one run. A general
+`GEMINI_API_KEY` is deliberately ignored: it may belong to another project. A plaintext `secrets.local.json` left
 in that folder is imported on the next start: written encrypted, read back, compared, and only
 then deleted.
 
 **Transcripts** are stored in `sessions.db`, a plain SQLite file. Export writes to
 `Documents\MeetingAssist\Transcripts`.
+
+## Changing model or provider
+
+**A newer model** needs no code: type its name on the Keys page, or change the default in
+`Core/Providers/GoogleProvider.cs` so that everyone who has not typed one gets it.
+
+**Another provider** is one class and one line:
+
+1. In `Core/Providers/`, write a class that implements `ITranscriptionProvider`,
+   `IAnswerProvider` or both. It says where the key is kept, how to test it, the default models
+   and how to create the client.
+2. Transcription also needs an `ITranscriber`: derive from `HttpTranscriber`, or from
+   `MultipartTranscriber` for a file upload, and only the request and the reading of the answer
+   are left to write. Answers need an `IAnswerModel`.
+3. Name the class in `AiProviders`.
+
+The Keys page, Get started and Home's warnings are built from `AiProviders`. Joining, pacing,
+retries, time limits and the backup model apply to any provider. `spike compare` measures
+transcription providers side by side.
+
+## Tests
+
+`dotnet test MeetingAssist.slnx` needs no key, no network and no sound card, and takes about ten
+seconds. `LongMeetingTests` holds a whole meeting sixty times faster than life, against a
+simulated provider with a real one's delay and request limit (`SimulatedProvider` in
+`Doubles.cs`), and checks what reaches the model on every Ask. A change to capture,
+transcription or Ask should be tested that way: what was said against what the model was sent.
 
 ## Screen sharing
 

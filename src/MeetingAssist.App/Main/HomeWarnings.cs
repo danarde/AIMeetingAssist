@@ -1,4 +1,4 @@
-using MeetingAssist.Core.Transcription;
+using MeetingAssist.Core.Providers;
 
 namespace MeetingAssist.App.Main;
 
@@ -14,9 +14,12 @@ public sealed record HomeWarning(string Text, Section? FixIn = null)
 /// <summary>What the warnings are made from, so their wording can be tested without a running app.</summary>
 public sealed record WarningFacts
 {
-    public bool GroqKey { get; init; }
-    public bool GeminiKey { get; init; }
-    public GroqPlan GroqPlan { get; init; }
+    /// <summary>Which providers do which job; the ones the app uses unless a test says otherwise.</summary>
+    public ITranscriptionProvider Transcription { get; init; } = AiProviders.Transcription;
+    public IAnswerProvider Answers { get; init; } = AiProviders.Answers;
+
+    /// <summary>The providers in use that have no key.</summary>
+    public IReadOnlyList<IAiProvider> MissingKeys { get; init; } = [];
     public IReadOnlyList<string> FailedHotkeys { get; init; } = [];
     public bool StorageAvailable { get; init; } = true;
     public string StoragePath { get; init; } = "";
@@ -42,13 +45,14 @@ public static class HomeWarnings
         foreach (var window in facts.NotHidden)
             warnings.Add(new HomeWarning($"{window} is NOT hidden from screen sharing."));
 
-        if (!facts.GroqKey)
-            warnings.Add(new HomeWarning("No Groq key: nothing will be transcribed.", Section.Keys));
-
-        if (!facts.GeminiKey)
-            warnings.Add(new HomeWarning(
-                "No Gemini key: Ask cannot answer, and a rehearsal has no one to play the other party.",
-                Section.Keys));
+        foreach (var provider in facts.MissingKeys)
+        {
+            var effects = new List<string>();
+            if (provider.Id == facts.Transcription.Id) effects.Add("nothing will be transcribed");
+            if (provider.Id == facts.Answers.Id)
+                effects.Add("Ask cannot answer, and a rehearsal has no one to play the other party");
+            warnings.Add(new HomeWarning($"No {provider.DisplayName} key: {string.Join(", ", effects)}.", Section.Keys));
+        }
 
         if (!facts.StorageAvailable)
             warnings.Add(new HomeWarning(
@@ -61,13 +65,6 @@ public static class HomeWarnings
             warnings.Add(new HomeWarning(
                 $"Already used by another app, so they do nothing here: {string.Join(", ", facts.FailedHotkeys)}.",
                 Section.Hotkeys));
-
-        // Only with a key: without one the missing key is the problem, and the plan is moot.
-        if (facts.GroqKey && facts.GroqPlan == GroqPlan.Free)
-            warnings.Add(new HomeWarning(
-                "Groq is set to the free plan. A lively meeting can outrun its 20 requests a minute, "
-                + "and the transcript then falls behind. If you have upgraded, set the plan to Developer.",
-                Section.Keys));
 
         if (facts.PlaintextKeysAt is { } path)
             warnings.Add(new HomeWarning(

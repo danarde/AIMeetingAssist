@@ -5,6 +5,7 @@ using System.Windows.Media;
 using MeetingAssist.App.Interop;
 using MeetingAssist.App.Main.Pages;
 using MeetingAssist.Core.Configuration;
+using MeetingAssist.Core.Providers;
 using MeetingAssist.Core.Session;
 using Serilog;
 
@@ -65,7 +66,7 @@ public partial class MainWindow : Window, IShell
         var keys = new KeysPage(this);
         var hotkeys = new HotkeysPage(this);
         var overlay = new OverlayPage(this);
-        var rehearsal = new RehearsalPage(this, _profile, () => keys.GeminiKeyToTest);
+        var rehearsal = new RehearsalPage(this, _profile, () => keys.KeyToTest(GoogleProvider.Instance));
         var playback = new PlaybackPage(this);
         var general = new GeneralPage(this);
 
@@ -117,7 +118,7 @@ public partial class MainWindow : Window, IShell
 
         var config = AppConfig.From(host.Secrets);
         Navigate(Walkthrough.OpensAtStart(host.Settings.WalkthroughShown,
-            !string.IsNullOrWhiteSpace(config.GroqApiKey), !string.IsNullOrWhiteSpace(config.GeminiApiKey))
+            hasEveryKey: AiProviders.InUse.All(p => config.KeyFor(p) is not null))
             ? Section.GetStarted
             : Section.Home);
     }

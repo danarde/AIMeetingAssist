@@ -5,6 +5,7 @@ using MeetingAssist.Core.Diagnostics;
 using MeetingAssist.Core.Session;
 using MeetingAssist.Core.Transcription;
 using MeetingAssist.Core.Configuration;
+using MeetingAssist.Core.Providers;
 
 namespace MeetingAssist.Spike.Commands;
 
@@ -22,22 +23,17 @@ public static class LiveCommand
         var segOptions = Options.Segmenter(cli);
         var narrow = TimeSpan.FromSeconds(cli.GetDouble("window", 60));
         var wide = TimeSpan.FromSeconds(cli.GetDouble("wide-window", 180));
-        var flushTimeout = TimeSpan.FromMilliseconds(cli.GetDouble("flush-timeout", 1500));
+        var flushTimeout = TimeSpan.FromMilliseconds(cli.GetDouble("flush-timeout", 3000));
 
-        var sttOptions = new TranscriptionOptions
-        {
-            ModelId = config.SttModel,
-            Language = cli.Get("language") ?? profile.Language,
-            Vocabulary = cli.Has("no-vocab") ? "" : profile.Vocabulary
-        };
+        var sttOptions = Options.Transcription(cli, config, profile);
 
         var transcriber = Options.Transcriber(cli, config, sttOptions);
 
         IAssistant? assistant = null;
         if (!cli.Has("no-ai"))
         {
-            assistant = new GeminiAssistant(config.RequireGeminiKey(), config.GeminiModel);
-            Console.WriteLine($"Assistant: {config.GeminiModel}");
+            assistant = new CueAssistant(AiProviders.CreateAnswerModel(config));
+            Console.WriteLine($"Assistant: {config.AnswerModel}");
         }
 
         var store = new TranscriptStore();
@@ -46,7 +42,7 @@ public static class LiveCommand
 
         foreach (var channel in new[] { AudioChannelKind.Mic, AudioChannelKind.Loopback })
         {
-            var source = new WasapiAudioSource(channel, timeBase);
+            var source = WasapiAudioSource.Open(channel, timeBase);
             var segmenter = new Segmenter(channel, segOptions.Clone());
             pipelines.Add(new ChannelPipeline(source, segmenter, transcriber, sttOptions, store));
         }
@@ -95,7 +91,7 @@ public static class LiveCommand
         Console.WriteLine("\n=== Session ===");
         foreach (var p in pipelines)
             Console.WriteLine($"  {p.Channel,-9} cut={p.SegmentsSeen} transcribed={p.SegmentsTranscribed} " +
-                              $"empty={p.SegmentsEmpty} audio={p.AudioSecondsSent:F0}s");
+                              $"empty={p.SegmentsEmpty} lost={p.SegmentsLost} requests={p.RequestsSent} audio={p.AudioSecondsSent:F0}s");
 
         var savePath = cli.Get("save");
         if (savePath is not null)
@@ -119,7 +115,7 @@ public static class LiveCommand
         var timer = new StageTimer("ask");
 
         // Close the open chunk on both channels so the sentence that just ended is included.
-        await Task.WhenAll(pipelines.Select(p => p.FlushAndDrainAsync(flushTimeout, ct)));
+        await Task.WhenAll(pipelines.Select(p => p.FlushAndDrainAsync(flushTimeout, ct, window)));
         timer.Mark("flushDrained");
 
         var history = store.All();

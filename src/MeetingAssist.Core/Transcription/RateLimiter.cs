@@ -5,10 +5,9 @@ namespace MeetingAssist.Core.Transcription;
 /// <summary>
 /// Sliding-window request pacer.
 ///
-/// Groq caps Whisper at 20 requests per minute on the free plan. A live two-channel meeting
-/// produces roughly 15–25 requests a minute on its own, so on that plan the pacer is what keeps
-/// the session inside the cap — and the backlog it builds is what the session's lag warning
-/// reports. The paid plan's cap is far above what a meeting needs.
+/// Providers cap requests per minute, per key. Joining lines (<see cref="JoinOptions"/>) keeps a
+/// meeting well inside that; the pacer is what holds when something else does not, such as a
+/// backlog being sent all at once after an outage.
 ///
 /// Waiting is strictly better than being refused. A 429 costs the round trip *and* loses the
 /// chunk; pacing delays the chunk and keeps it. Retries count against the same budget, so the

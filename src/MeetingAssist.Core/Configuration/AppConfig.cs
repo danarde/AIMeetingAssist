@@ -1,5 +1,7 @@
 using System.Text.Json;
 using MeetingAssist.Core.Profiles;
+using MeetingAssist.Core.Providers;
+using MeetingAssist.Core.Transcription;
 
 namespace MeetingAssist.Core.Configuration;
 
@@ -10,24 +12,23 @@ namespace MeetingAssist.Core.Configuration;
 /// </summary>
 public sealed class AppConfig
 {
+    /// <summary>Typed as the backup model to have none; an empty box means the default.</summary>
+    public const string NoBackup = "none";
+
     /// <summary>
-    /// Used when neither the environment nor the store names a model. 3.6 Flash replaced
-    /// 3.5 Flash-Lite after a side-by-side on the same transcript: ~0.5 s slower to first
-    /// token, but the Flash-Lite models invented figures the profile never gave them.
+    /// The model that writes the answers, the one asked when it fails (null for none), and the
+    /// one that transcribes. Plain strings, so a new model needs no code change (spec D18).
     /// </summary>
-    public const string DefaultGeminiModel = "gemini-3.6-flash";
-
-    public string? GroqApiKey { get; init; }
-    public string? GeminiApiKey { get; init; }
+    public string AnswerModel { get; init; } = AiProviders.Answers.DefaultAnswerModel;
+    public string? BackupModel { get; init; } = AiProviders.Answers.DefaultBackupModel;
+    public string TranscriptionModel { get; init; } = AiProviders.Transcription.DefaultTranscriptionModel;
 
     /// <summary>
-    /// Keys for the providers on trial against Groq (backlog §8). Environment only for now: they
-    /// are used by the spike's <c>compare</c>, and get a place in the Keys page if one is adopted.
+    /// Keys for the providers on trial (backlog §8). Environment only: they are used by the
+    /// spike's <c>compare</c>, and get a class in <c>Providers/</c> if one is adopted.
     /// </summary>
     public string? XaiApiKey { get; init; }
     public string? ElevenLabsApiKey { get; init; }
-    public string GeminiModel { get; init; } = DefaultGeminiModel;
-    public string SttModel { get; init; } = "whisper-large-v3-turbo";
     public string ProfilePath { get; init; } = "profile.json";
     public string FixturesRoot { get; init; } = "fixtures";
 
@@ -55,32 +56,50 @@ public sealed class AppConfig
         new()
         {
             Secrets = secrets,
-            GroqApiKey = Environment.GetEnvironmentVariable("GROQ_API_KEY")
-                         ?? secrets.Get(SecretStore.GroqApiKey),
-            XaiApiKey = Environment.GetEnvironmentVariable("XAI_API_KEY"),
-            ElevenLabsApiKey = Environment.GetEnvironmentVariable("ELEVENLABS_API_KEY"),
-            GeminiApiKey = Environment.GetEnvironmentVariable("GEMINI_API_KEY")
-                           ?? Environment.GetEnvironmentVariable("GOOGLE_API_KEY")
-                           ?? secrets.Get(SecretStore.GeminiApiKey),
-            // Model id is a plain string so a new model needs no code change (spec D18).
-            GeminiModel = Environment.GetEnvironmentVariable("GEMINI_MODEL")
-                          ?? secrets.Get(SecretStore.GeminiModel) ?? DefaultGeminiModel,
-            SttModel = Environment.GetEnvironmentVariable("GROQ_STT_MODEL")
-                       ?? secrets.Get(SecretStore.SttModel) ?? "whisper-large-v3-turbo",
-            ProfilePath = Environment.GetEnvironmentVariable("MA_PROFILE") ?? "profile.json"
+            XaiApiKey = Variable("XAI_API_KEY"),
+            ElevenLabsApiKey = Variable("ELEVENLABS_API_KEY"),
+            AnswerModel = Variable("MA_ANSWER_MODEL") ?? secrets.Get(AnswerModelName) ?? AiProviders.Answers.DefaultAnswerModel,
+            BackupModel = (Variable("MA_BACKUP_MODEL") ?? secrets.Get(BackupModelName) ?? AiProviders.Answers.DefaultBackupModel)
+                is { } backup && !backup.Equals(NoBackup, StringComparison.OrdinalIgnoreCase) ? backup : null,
+            TranscriptionModel = Variable("MA_STT_MODEL") ?? secrets.Get(TranscriptionModelName)
+                ?? AiProviders.Transcription.DefaultTranscriptionModel,
+            ProfilePath = Variable("MA_PROFILE") ?? "profile.json"
         };
 
-    public string RequireGroqKey() => GroqApiKey
-        ?? throw new InvalidOperationException(
-            "GROQ_API_KEY is not set.\n" +
-            "  PowerShell:  $env:GROQ_API_KEY = \"gsk_...\"\n" +
-            "  Persist:     setx GROQ_API_KEY \"gsk_...\"  (then reopen the terminal)");
+    /// <summary>
+    /// Where a model choice is stored: under the provider it belongs to, so that a change of
+    /// provider starts on that provider's own default rather than on another's model id.
+    /// </summary>
+    public static string AnswerModelName => $"{AiProviders.Answers.Id}.answerModel";
+    public static string BackupModelName => $"{AiProviders.Answers.Id}.backupModel";
+    public static string TranscriptionModelName => $"{AiProviders.Transcription.Id}.transcriptionModel";
 
-    public string RequireGeminiKey() => GeminiApiKey
+    /// <summary>
+    /// Stores a model choice, or nothing when it is the default. Storing the default would freeze
+    /// it: an update that moves to a better one would never reach whoever had once pressed Save.
+    /// </summary>
+    public static void StoreModel(SecretStore secrets, string name, string typed, string? defaultModel) =>
+        secrets.Set(name, typed.Trim().Equals(defaultModel, StringComparison.OrdinalIgnoreCase) ? null : typed);
+
+    /// <summary>The provider's key: from its own environment variable, else from the store.</summary>
+    public string? KeyFor(IAiProvider provider) =>
+        Variable(provider.KeyVariable) ?? Secrets?.Get(provider.KeyName);
+
+    public string RequireKey(IAiProvider provider) => KeyFor(provider)
         ?? throw new InvalidOperationException(
-            "GEMINI_API_KEY is not set.\n" +
-            "  PowerShell:  $env:GEMINI_API_KEY = \"...\"\n" +
-            "  Persist:     setx GEMINI_API_KEY \"...\"  (then reopen the terminal)");
+            $"There is no {provider.DisplayName} key. Add it on the app's Keys page, or set {provider.KeyVariable}.");
+
+    /// <summary>How the meeting is transcribed: the configured model, and the provider's own pacing.</summary>
+    public TranscriptionOptions TranscriptionFor(string language, string vocabulary) => new()
+    {
+        ModelId = TranscriptionModel,
+        Language = language,
+        Vocabulary = vocabulary,
+        Join = AiProviders.Transcription.Join
+    };
+
+    private static string? Variable(string name) =>
+        Environment.GetEnvironmentVariable(name) is { } value && !string.IsNullOrWhiteSpace(value) ? value.Trim() : null;
 
     /// <summary>Loads the profile, writing a sample one on first run so nothing blocks.</summary>
     public ContextProfile LoadProfile()

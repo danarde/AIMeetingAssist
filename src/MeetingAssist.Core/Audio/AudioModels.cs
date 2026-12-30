@@ -12,7 +12,7 @@ public enum AudioChannelKind
 
 /// <summary>
 /// The canonical capture format for the whole pipeline: 16 kHz, mono, 16-bit PCM.
-/// This is Whisper's native input format. WASAPI shared mode converts to it via
+/// This is what speech models take natively. WASAPI shared mode converts to it via
 /// AutoConvertPcm, so no resampling stage is required (see PoC finding, spec FR-2.4).
 /// </summary>
 public static class AudioFormat

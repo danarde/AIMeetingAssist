@@ -1,6 +1,7 @@
 using Google.GenAI;
 using Google.GenAI.Types;
 using MeetingAssist.Core.Configuration;
+using MeetingAssist.Core.Providers;
 
 namespace MeetingAssist.Spike.Commands;
 
@@ -12,7 +13,7 @@ public static class ModelsCommand
 {
     public static async Task<int> RunAsync(Args cli, AppConfig config, CancellationToken ct)
     {
-        using var client = new Client(apiKey: config.RequireGeminiKey());
+        using var client = new Client(apiKey: config.RequireKey(GoogleProvider.Instance));
 
         var filter = cli.Get("filter");
         var showAll = cli.Has("all");
@@ -42,8 +43,8 @@ public static class ModelsCommand
         foreach (var r in rows.OrderBy(r => r.Name, StringComparer.Ordinal))
             Console.WriteLine($"{r.Name.PadRight(width)}  {r.In,9}  {r.Out,7}  {r.Display}");
 
-        Console.WriteLine($"\n{rows.Count} model(s). Set the one you want via GEMINI_MODEL, " +
-                          "or geminiModel in the secrets file.");
+        Console.WriteLine($"\n{rows.Count} model(s). Type the one you want on the app's Keys page, " +
+                          "or set MA_ANSWER_MODEL.");
         return 0;
     }
 }

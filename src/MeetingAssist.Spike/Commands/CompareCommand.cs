@@ -13,7 +13,7 @@ namespace MeetingAssist.Spike.Commands;
 /// </summary>
 public static class CompareCommand
 {
-    private const string AllProviders = "groq,groq-v3,xai,elevenlabs";
+    private const string AllProviders = "google,xai,elevenlabs";
 
     public static async Task<int> RunAsync(Args cli, AppConfig config, CancellationToken ct)
     {
@@ -53,10 +53,6 @@ public static class CompareCommand
                 Vocabulary = cli.Has("no-vocab") ? "" : profile.Vocabulary
             };
 
-            // A null result means silence or failure alike; the health signal tells them apart.
-            var lost = 0;
-            choice.Transcriber!.AttemptCompleted += ok => { if (!ok) Interlocked.Increment(ref lost); };
-
             Console.Write($"  {name,-12} {choice.Model} ... ");
             var run = await FixtureRunner.RunAsync(dir, profile, segOptions, sttOptions, choice.Transcriber!, realTime: false, ct);
             (choice.Transcriber as IDisposable)?.Dispose();
@@ -64,7 +60,7 @@ public static class CompareCommand
             var text = run.Store.RenderAll(profile);
             transcripts.AppendLine($"===== {name} ({choice.Model}) =====").AppendLine(text).AppendLine();
 
-            var row = $"{name,-12}  {run.SegmentsTranscribed,3}/{run.SegmentsSeen,-3}  {lost,4}";
+            var row = $"{name,-12}  {run.SegmentsTranscribed,3}/{run.SegmentsSeen,-3}  {run.SegmentsLost,4}";
             if (truth is not null)
             {
                 var wer = Wer.Compute(truth, text);
@@ -85,7 +81,7 @@ public static class CompareCommand
         Console.WriteLine(new string('-', 60));
         rows.ForEach(Console.WriteLine);
         Console.WriteLine();
-        Console.WriteLine("lost = segments the provider refused or never answered (see the log for why).");
+        Console.WriteLine("lost = segments the provider refused (see the log for why).");
         if (truth is not null)
         {
             Console.WriteLine("WER counts every word alike. The reference spells numbers out (\"twenty nine\") while every");

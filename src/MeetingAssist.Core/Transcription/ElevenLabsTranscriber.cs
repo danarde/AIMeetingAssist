@@ -7,7 +7,7 @@ namespace MeetingAssist.Core.Transcription;
 /// The reference shows no raw multipart example for the list, so one <c>keyterms</c> field per
 /// term is an assumption, borrowed from how their realtime URL repeats the parameter.
 /// </summary>
-public sealed class ElevenLabsTranscriber : HttpTranscriber
+public sealed class ElevenLabsTranscriber : MultipartTranscriber
 {
     public const string DefaultModel = "scribe_v2";
 
@@ -25,7 +25,7 @@ public sealed class ElevenLabsTranscriber : HttpTranscriber
 
     public override string Name => "elevenlabs";
 
-    protected override string Endpoint => "https://api.elevenlabs.io/v1/speech-to-text";
+    protected override string Endpoint(TranscriptionOptions options) => "https://api.elevenlabs.io/v1/speech-to-text";
 
     protected override void AddFields(MultipartFormDataContent form, TranscriptionOptions options)
     {

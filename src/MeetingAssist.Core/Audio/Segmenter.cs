@@ -22,7 +22,7 @@ public sealed class SegmenterOptions
     public TimeSpan Hangover { get; set; } = TimeSpan.FromMilliseconds(400);
 
     /// <summary>
-    /// A flush carrying less speech than this is not sent. Whisper hallucinates on very short
+    /// A flush carrying less speech than this is not sent. Speech models invent words on very short
     /// fragments, and a flush happens at the worst possible moment to inject garbage.
     /// The audio is retained, not dropped — it simply stays in the buffer.
     /// </summary>

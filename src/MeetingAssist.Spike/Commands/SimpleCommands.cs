@@ -1,3 +1,4 @@
+using MeetingAssist.Core.Providers;
 using MeetingAssist.Core.Audio;
 using MeetingAssist.Core.Profiles;
 using NAudio.CoreAudioApi;
@@ -108,9 +109,10 @@ public static class ProfileCommand
         Console.WriteLine($"Profile:    {profile.Name}");
         Console.WriteLine($"Language:   {profile.Language}");
         Console.WriteLine($"Labels:     mic=\"{profile.MicLabel}\" loopback=\"{profile.LoopbackLabel}\"");
-        Console.WriteLine($"Vocabulary: {profile.Vocabulary.Length} chars (~{profile.Vocabulary.Length / 4} tokens, cap ~224)");
-        if (profile.Vocabulary.Length / 4 > 224)
-            Console.WriteLine("  WARNING: likely over the Whisper prompt cap; the tail will be ignored.");
+        var terms = Core.Transcription.Keyterms.From(profile.Vocabulary, int.MaxValue).Count;
+        var cap = AiProviders.Transcription.MaxVocabularyTerms;
+        Console.WriteLine($"Vocabulary: {terms} terms (cap {cap})");
+        if (terms > cap) Console.WriteLine("  WARNING: over the provider's cap; the terms past it are not used.");
         return 0;
     }
 }
@@ -152,9 +154,9 @@ public static class Options
 
     /// <summary>
     /// Real provider, or the offline stub. `--fake-stt` exercises the whole pipeline with no
-    /// key and no network, which separates "is the plumbing right" from "is Whisper good enough".
-    /// `--stt` picks a provider other than Groq; the model then comes from that choice, since a
-    /// Whisper model id means nothing to the others.
+    /// key and no network, which separates "is the plumbing right" from "is the provider good enough".
+    /// `--stt` picks a provider other than the app's; the model then comes from that choice, since
+    /// one provider's model id means nothing to the others.
     /// </summary>
     public static Core.Transcription.ITranscriber Transcriber(Args cli, AppConfig config, Core.Transcription.TranscriptionOptions options)
     {
@@ -164,11 +166,17 @@ public static class Options
             return new Core.Transcription.FakeTranscriber();
         }
 
-        var choice = Stt(cli.Get("stt") ?? "groq", cli, config);
+        var choice = Stt(cli.Get("stt") ?? AiProviders.Transcription.Id, cli, config);
         if (choice.Problem is not null) throw new InvalidOperationException(choice.Problem);
         options.ModelId = choice.Model;
         return choice.Transcriber!;
     }
+
+    /// <summary>As the app sends it: the configured model and the provider's own joining.</summary>
+    public static Core.Transcription.TranscriptionOptions Transcription(Args cli, AppConfig config, ContextProfile profile) =>
+        config.TranscriptionFor(
+            cli.Get("language") ?? profile.Language,
+            cli.Has("no-vocab") ? "" : profile.Vocabulary);
 
     public sealed record SttChoice(Core.Transcription.ITranscriber? Transcriber, string Model, string? Problem);
 
@@ -183,15 +191,14 @@ public static class Options
 
         switch (name.ToLowerInvariant())
         {
-            case "groq":
-            case "groq-v3":
-                var whisper = name.Equals("groq-v3", StringComparison.OrdinalIgnoreCase) ? "whisper-large-v3" : config.SttModel;
-                if (config.GroqApiKey is null)
-                    return new(null, whisper, "no Groq key: enter it in the app's Keys page, or set GROQ_API_KEY");
-                // Groq caps Whisper at 20 RPM on the free plan, so the pacer matters in real use
-                // and not just in the sweep. --rpm is for a raised quota.
-                return new(new Core.Transcription.GroqTranscriber(config.GroqApiKey,
-                    requestsPerMinute: cli.GetInt("rpm", Core.Transcription.GroqTranscriber.DefaultRequestsPerMinute)), whisper, null);
+            case "google":
+                var google = GoogleProvider.Instance;
+                var gemini = cli.Get("stt-model")
+                    ?? (AiProviders.Transcription.Id == google.Id ? config.TranscriptionModel : google.DefaultTranscriptionModel);
+                return config.KeyFor(google) is not { } key
+                    ? new(null, gemini, $"no {google.DisplayName} key: enter it on the app's Keys page, or set {google.KeyVariable}")
+                    : new(new Core.Transcription.GeminiTranscriber(key, limiter: new Core.Transcription.RateLimiter(
+                        cli.GetInt("rpm", Core.Transcription.GeminiTranscriber.DefaultRequestsPerMinute))), gemini, null);
 
             case "xai":
                 var grok = cli.Get("stt-model") ?? Core.Transcription.XaiTranscriber.DefaultModel;
@@ -206,7 +213,7 @@ public static class Options
                     : new(new Core.Transcription.ElevenLabsTranscriber(config.ElevenLabsApiKey), scribe, null);
 
             default:
-                return new(null, "", $"unknown provider \"{name}\" (groq, groq-v3, xai, elevenlabs)");
+                return new(null, "", $"unknown provider \"{name}\" (google, xai, elevenlabs)");
         }
     }
 }

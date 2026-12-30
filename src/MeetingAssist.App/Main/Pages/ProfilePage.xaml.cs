@@ -3,6 +3,8 @@ using System.Windows;
 using System.Windows.Controls;
 using MeetingAssist.Core.Assistant;
 using MeetingAssist.Core.Profiles;
+using MeetingAssist.Core.Providers;
+using MeetingAssist.Core.Transcription;
 
 namespace MeetingAssist.App.Main.Pages;
 
@@ -77,44 +79,9 @@ public partial class ProfilePage : UserControl, IProfileFields
         if (!_filling && ProfilePicker.SelectedItem is string name) _profile.Choose(name);
     }
 
-    private void OnNewProfile(object sender, RoutedEventArgs e)
-    {
-        if (_shell.Prompt("Name for the new profile:", "New profile") is not { } name) return;
+    private void OnNewProfile(object sender, RoutedEventArgs e) => _profile.CreateNew();
 
-        if (Host.Profiles.Exists(name))
-        {
-            _shell.Warn($"A profile called “{name}” already exists.");
-            return;
-        }
-
-        var profile = ContextProfile.Sample();
-        profile.Name = ProfileLibrary.Sanitize(name);
-
-        if (!Host.Profiles.Save(profile))
-        {
-            _shell.Warn("Could not write the new profile.");
-            return;
-        }
-
-        _profile.Open(profile);
-        _shell.Status($"Created “{profile.Name}”.");
-    }
-
-    private void OnDuplicateProfile(object sender, RoutedEventArgs e)
-    {
-        var current = _profile.Editing.Name;
-        if (_shell.Prompt($"Copy “{current}” to:", "Duplicate profile") is not { } name) return;
-
-        var copy = Host.Profiles.Duplicate(current, name);
-        if (copy is null)
-        {
-            _shell.Warn($"Could not create “{name}” — the name may already be taken.");
-            return;
-        }
-
-        _profile.Open(copy);
-        _shell.Status($"Duplicated to “{copy.Name}”.");
-    }
+    private void OnDuplicateProfile(object sender, RoutedEventArgs e) => _profile.Duplicate();
 
     /// <summary>
     /// Makes a new profile from the JSON an AI chat wrote (see skills/meeting-profile). It never
@@ -174,18 +141,17 @@ public partial class ProfilePage : UserControl, IProfileFields
 
     private void UpdateVocabularyCount()
     {
-        // Whisper truncates the prompt at ~224 tokens without saying so, and the symptom is
-        // silently worse recognition of exactly the words that were added last.
-        var chars = Vocabulary.Text.Length;
-        var estimatedTokens = chars / 4;
+        // Past the provider's cap the terms added last are left out, which would otherwise show
+        // only as worse recognition of exactly those words.
+        var terms = Keyterms.From(Vocabulary.Text, int.MaxValue).Count;
+        var cap = AiProviders.Transcription.MaxVocabularyTerms;
 
-        VocabularyCount.Text = estimatedTokens > 224
-            ? $"{chars} characters, roughly {estimatedTokens} tokens — over the ~224-token cap; "
-              + "everything past it is dropped without warning. Trim it."
-            : $"{chars} characters, roughly {estimatedTokens} of ~224 tokens. "
+        VocabularyCount.Text = terms > cap
+            ? $"{terms:N0} terms, over the limit of {cap:N0}; the ones past it are not used. Trim it."
+            : $"{terms:N0} of up to {cap:N0} terms, separated by commas. "
               + "Proper nouns, product names and attendee names help most.";
 
-        VocabularyCount.Foreground = Palette.Of(estimatedTokens > 224 ? "Warn" : "Muted");
+        VocabularyCount.Foreground = Palette.Of(terms > cap ? "Warn" : "Muted");
     }
 
     private void OnLoadDefaultStyle(object sender, RoutedEventArgs e) =>

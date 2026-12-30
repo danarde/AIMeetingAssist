@@ -2,7 +2,6 @@ using System.IO;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using MeetingAssist.Core.Mock;
-using MeetingAssist.Core.Transcription;
 using Serilog;
 
 namespace MeetingAssist.App.Settings;
@@ -45,13 +44,6 @@ public sealed class AppSettings
     public bool PlaybackRealTime { get; set; } = true;
 
     /// <summary>
-    /// The Groq plan the key is on, which sets how fast transcription may go. Free unless the
-    /// user says otherwise: pacing a free key at the paid rate draws a refusal per request.
-    /// </summary>
-    [JsonConverter(typeof(JsonStringEnumConverter<GroqPlan>))]
-    public GroqPlan GroqPlan { get; set; } = GroqPlan.Free;
-
-    /// <summary>
     /// The voice of the other party in a rehearsal (backlog §3). Gemini unless Windows is chosen:
     /// the Windows voices proved hard to follow. Whether a meeting is a rehearsal is chosen each
     /// time on Home, so it is not a setting.
@@ -76,6 +68,10 @@ public sealed class AppSettings
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
         "MeetingAssist", "settings.json");
 
+    /// <summary>Where <see cref="Save"/> writes; set by tests, which must not touch the user's file.</summary>
+    [JsonIgnore]
+    public string File { get; init; } = Path;
+
     /// <summary>Clamped on read, so a hand-edited file cannot produce a nonsensical window.</summary>
     public TimeSpan NarrowAsk => TimeSpan.FromSeconds(Math.Clamp(NarrowAskSeconds, 10, 3600));
 
@@ -84,16 +80,16 @@ public sealed class AppSettings
     /// <summary>True when playback is both requested and actually usable.</summary>
     public bool PlaybackReady =>
         PlaybackMode
-        && !string.IsNullOrWhiteSpace(MicWavPath) && File.Exists(MicWavPath)
-        && !string.IsNullOrWhiteSpace(LoopbackWavPath) && File.Exists(LoopbackWavPath);
+        && !string.IsNullOrWhiteSpace(MicWavPath) && System.IO.File.Exists(MicWavPath)
+        && !string.IsNullOrWhiteSpace(LoopbackWavPath) && System.IO.File.Exists(LoopbackWavPath);
 
     public static AppSettings Load()
     {
         try
         {
-            if (File.Exists(Path))
+            if (System.IO.File.Exists(Path))
             {
-                var loaded = JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(Path));
+                var loaded = JsonSerializer.Deserialize<AppSettings>(System.IO.File.ReadAllText(Path));
                 if (loaded is not null) return loaded;
             }
         }
@@ -109,8 +105,8 @@ public sealed class AppSettings
     {
         try
         {
-            Directory.CreateDirectory(System.IO.Path.GetDirectoryName(Path)!);
-            File.WriteAllText(Path,
+            Directory.CreateDirectory(System.IO.Path.GetDirectoryName(File)!);
+            System.IO.File.WriteAllText(File,
                 JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true }));
         }
         catch (Exception ex)

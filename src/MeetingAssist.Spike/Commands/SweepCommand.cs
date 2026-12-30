@@ -32,12 +32,11 @@ public static class SweepCommand
         var truth = File.Exists(truthPath) ? File.ReadAllText(truthPath) : null;
 
         var baseSeg = Options.Segmenter(cli);
-        var sttOptions = new TranscriptionOptions
-        {
-            ModelId = config.SttModel,
-            Language = cli.Get("language") ?? profile.Language,
-            Vocabulary = cli.Has("no-vocab") ? "" : profile.Vocabulary
-        };
+        var sttOptions = Options.Transcription(cli, config, profile);
+
+        // Chunk length is what is being measured, so chunks go one per request here; the app joins
+        // them, which would hide the difference.
+        sttOptions.Join = JoinOptions.None;
         var transcriber = Options.Transcriber(cli, config, sttOptions);
 
         Console.WriteLine($"Fixture:  {Path.GetFullPath(dir)}");
@@ -48,11 +47,11 @@ public static class SweepCommand
         // cap long before a live session would. Saying so up front stops a paced run from
         // looking like a hang — and an unannounced 4-minute wait is what a rate limit feels
         // like from the outside.
-        if (transcriber is Core.Transcription.HttpTranscriber groq)
+        if (transcriber is Core.Transcription.HttpTranscriber http)
         {
             var requests = EstimateRequests(dir, chunks);
-            var eta = groq.Limiter.EstimateFor(requests);
-            Console.WriteLine($"Pacing:   {groq.Limiter.Limit} requests/min (provider cap)");
+            var eta = http.Limiter.EstimateFor(requests);
+            Console.WriteLine($"Pacing:   {http.Limiter.Limit} requests/min (provider cap)");
             Console.WriteLine(eta > TimeSpan.Zero
                 ? $"Estimate: ~{requests} requests, so expect around {eta.TotalMinutes:F0}–{eta.TotalMinutes + 1:F0} min. Waiting is deliberate."
                 : $"Estimate: ~{requests} requests, within one minute's budget.");

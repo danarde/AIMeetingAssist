@@ -7,8 +7,8 @@ namespace MeetingAssist.App.Main.Pages;
 public partial class DevicesPage : UserControl, ISettingsPage
 {
     private readonly IShell _shell;
-    private List<AudioDeviceInfo> _micDevices = [];
-    private List<AudioDeviceInfo> _loopbackDevices = [];
+    private DeviceChoices _mic = new([], null);
+    private DeviceChoices _loopback = new([], null);
 
     public DevicesPage(IShell shell)
     {
@@ -18,43 +18,32 @@ public partial class DevicesPage : UserControl, ISettingsPage
 
     private IMainHost Host => _shell.Host;
 
-    public void Load()
+    public void Load() => Load(AudioDevices.Capture(), AudioDevices.Render());
+
+    private void Load(IReadOnlyList<AudioDeviceInfo> mics, IReadOnlyList<AudioDeviceInfo> playback)
     {
-        _micDevices = [.. AudioDevices.Capture()];
-        _loopbackDevices = [.. AudioDevices.Render()];
+        _mic = Fill(MicDevice, new DeviceChoices(mics, Host.Settings.MicDeviceId));
+        _loopback = Fill(LoopbackDevice, new DeviceChoices(playback, Host.Settings.LoopbackDeviceId));
 
-        Fill(MicDevice, _micDevices, Host.Settings.MicDeviceId);
-        Fill(LoopbackDevice, _loopbackDevices, Host.Settings.LoopbackDeviceId);
-
-        static void Fill(ComboBox box, List<AudioDeviceInfo> devices, string? selectedId)
+        static DeviceChoices Fill(ComboBox box, DeviceChoices choices)
         {
-            var items = new List<string> { "Windows default (recommended)" };
-            items.AddRange(devices.Select(d => d.Display));
-            box.ItemsSource = items;
-
-            var index = selectedId is null ? -1 : devices.FindIndex(d => d.Id == selectedId);
-
-            // A pinned device that is no longer connected must not silently become a different
-            // device: fall back to the default entry and let the user notice.
-            box.SelectedIndex = index >= 0 ? index + 1 : 0;
+            box.ItemsSource = choices.Labels;
+            box.SelectedIndex = choices.Selected;
+            return choices;
         }
     }
 
     public void Save()
     {
-        Host.Settings.MicDeviceId = SelectedDeviceId(MicDevice, _micDevices);
-        Host.Settings.LoopbackDeviceId = SelectedDeviceId(LoopbackDevice, _loopbackDevices);
-
-        // Index 0 is the "Windows default" entry, so the device list is offset by one.
-        static string? SelectedDeviceId(ComboBox box, List<AudioDeviceInfo> devices) =>
-            box.SelectedIndex > 0 && box.SelectedIndex - 1 < devices.Count
-                ? devices[box.SelectedIndex - 1].Id
-                : null;
+        Host.Settings.MicDeviceId = _mic.IdAt(MicDevice.SelectedIndex);
+        Host.Settings.LoopbackDeviceId = _loopback.IdAt(LoopbackDevice.SelectedIndex);
     }
 
     private void OnRefreshDevices(object sender, RoutedEventArgs e)
     {
-        Load();
-        _shell.Status($"{_micDevices.Count} microphone(s), {_loopbackDevices.Count} playback device(s).");
+        var mics = AudioDevices.Capture();
+        var playback = AudioDevices.Render();
+        Load(mics, playback);
+        _shell.Status($"{mics.Count} microphone(s), {playback.Count} playback device(s).");
     }
 }

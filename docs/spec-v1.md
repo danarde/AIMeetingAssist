@@ -105,11 +105,11 @@ Deliberate deferrals. Do not implement them, but do not architect in a way that 
 | D2 | Screen-capture exclusion via `SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)` | `[A]` | Removes the window from Windows Graphics Capture and DXGI Desktop Duplication, which is what Teams/Zoom/Meet use. |
 | D3 | Hotkey-only control; overlay never activated or clicked | `[A]` | The mouse cursor and focus changes are the two leaks display affinity cannot hide. Eliminating clicks eliminates both. |
 | D4 | Headphones assumed | `[A]` | Removes speaker-to-mic bleed, keeping channel-to-speaker mapping clean. Documented as a usage requirement, not enforced. |
-| D5 | Groq `whisper-large-v3-turbo` as the V1 STT provider | `[A]` | Already validated by the user. Cost is negligible at this volume, so accuracy and latency drive the choice. |
+| D5 | ~~Groq `whisper-large-v3-turbo` as the V1 STT provider~~ **Google only, since 2026-12-29** | `[A]` | Decided by the user: one key for everything, on condition that changing provider stays easy. See [backlog §10](backlog.md). |
 | D6 | STT interface is push-frames / raise-events, not transcribe-a-file | `[D]` | Keeps true streaming providers (Deepgram, AssemblyAI) viable as drop-in replacements without reshaping the pipeline. Costs nothing now. |
 | D7 | Segmenter supports explicit `FlushAsync()` | `[A]` | Chunk duration is the dominant latency term. Flushing on hotkey removes it at exactly the moment it matters. Without this, the sentence being asked about is the one missing from the transcript. |
 | D8 | Chunks are VAD-aligned; target length 2–3 s | `[P]` | ~2 s is believed to be the practical floor — Whisper is trained on 30 s windows and degrades on short, silence-heavy segments. **The value is unverified; tune from spike data (O2).** |
-| D9 | Whisper `prompt` parameter is a **manually authored** vocabulary string | `[A]` | Vocabulary priming is the largest accuracy win on proper nouns. Manual authoring avoids an extraction subsystem. Hard cap ~224 tokens. |
+| D9 | The transcriber's vocabulary is a **manually authored** string | `[A]` | Vocabulary priming is the largest accuracy win on proper nouns. Manual authoring avoids an extraction subsystem. Google takes up to 1,000 terms (Whisper: ~224 tokens). |
 | D10 | Never feed prior transcript into the Whisper `prompt` | `[A]` | Known failure mode: mis-transcriptions propagate and can spiral into repeated/hallucinated output. |
 | D11 | Local Whisper excluded | `[A]` | It still batches — same 30 s-window model — so the dominant latency term is unchanged. It would be a privacy option, not a speed option, and privacy is not a V1 goal. |
 | D12 | Speaker labels are semantic (`You` / `Customer`) | `[A]` | Better LLM output for zero cost. |
@@ -120,7 +120,7 @@ Deliberate deferrals. Do not implement them, but do not architect in a way that 
 | **D17** | **Gemini via the official `Google.GenAI` SDK, surfaced as `IChatClient` through `.AsIChatClient(modelId)`** | `[A]` | **Researched, see §9.1.** Official Google SDK; supports the Developer API with a plain API key (no GCP project); native streaming; native `SafetySetting`; and first-party `Microsoft.Extensions.AI` interop. Gives the swappable abstraction *and* full native feature access with no escape-hatch rewrite. |
 | D18 | Model ID is a plain configurable string, never an enum | `[D]` | Model names change faster than the app. No code change to adopt a new model. |
 | D19 | Safety-filter configuration deferred | `[A]` | Pure scope choice. **Note:** this is no longer a technical constraint — `Google.GenAI` exposes `SafetySetting` in `GenerateContentConfig` directly, so enabling it later is a few lines, not a rework. |
-| D20 | No fallback provider, but blocked/empty responses handled gracefully | `[A]` | A blank overlay mid-meeting is the failure that actually hurts. One retry plus a visible status line is cheap. |
+| D20 | No fallback provider, but blocked/empty responses handled gracefully | `[A]` | A blank overlay mid-meeting is the failure that actually hurts. *Extended 2026-12-30 `[D]`:* a second **model** of the same provider is asked when the first fails or is silent (FR-6.13). |
 | D21 | Single session language in the UI, stored per-stream internally | `[A]` | Simple UI now; per-stream language later is a UI change rather than an architecture change. |
 | D22 | API keys stored via Windows DPAPI (`CurrentUser` scope) | `[D]` | Correct weight for a local single-user app: no master password, tied to the Windows account. |
 | D23 | Cost meter computed locally from provider-reported usage | `[A]` | Providers return real token/duration counts; only the price table is hand-maintained. |
@@ -181,11 +181,15 @@ Deliberate deferrals. Do not implement them, but do not architect in a way that 
   Surface a degraded status and attempt to re-acquire.
   *Implemented in `MeetingSession.WatchAsync`: the failure is reported **immediately** and the
   rebuilding happens behind it, so the indicator never claims health the session does not have.
-  Up to `DeviceRetryAttempts` rebuilds with doubling backoff from 1 s, capped at 15 s. A rebuilt
+  It is rebuilt with doubling backoff from 1 s, capped at 15 s, for as long as the meeting runs
+  (until 2026-12-30 it gave up after five attempts). A rebuilt
   channel counts as recovered only after it survives `DeviceSettleTime` — capture devices fail
   almost instantly when they fail, so surviving that window distinguishes a recovery from a
   retry loop. Each channel is tracked separately: one dead microphone is degraded, not stopped,
   and the far end keeps transcribing.*
+  *Added 2026-12-30:* the loopback channel is reopened when the Windows default output changes
+  (`DeviceFollowingSource`). Windows moves a microphone stream by itself but not a loopback one,
+  and reports no error, so putting on a headset mid-call silenced the other side.
 - **FR-2.7** `[D]` Audio callbacks must never touch the UI thread. Inter-stage handoff uses
   `System.Threading.Channels`.
 - **FR-2.9** `[A]` Consume capture via `CaptureAsync`, whose buffers are heap-allocated copies
@@ -223,15 +227,15 @@ VAD gating only. Per-process loopback is the V2 fix.
 
 - **FR-4.1** `[D]` Transcription is performed behind an interface (Appendix A) so the provider
   can be replaced by DI registration alone.
-- **FR-4.2** `[A]` V1 provider: Groq `whisper-large-v3-turbo` via
-  `POST https://api.groq.com/openai/v1/audio/transcriptions`. The model id is configuration,
-  not code: `whisper-large-v3` is the more accurate alternative (10.3% vs 12% published WER)
-  at identical free-tier quota, and the comparison is still open (findings, open item 1).
-- **FR-4.3** `[A]` Each request sends: the audio chunk, model ID, session `language` as
-  ISO-639-1, the profile's `Vocabulary` string as `prompt`, and `temperature=0`.
+- **FR-4.2** `[A]` Provider: Google `gemini-transcribe-1` through `generateContent` (changed
+  2026-12-29; V1 shipped with Groq `whisper-large-v3-turbo`). The model id is configuration,
+  not code.
+- **FR-4.3** `[A]` Each request sends: the audio, model ID, the session language and the
+  profile's `Vocabulary` as separate terms. The provider's class translates the profile's
+  ISO-639-1 code to whatever the provider calls that language.
 - **FR-4.4** `[A]` The `language` parameter is always sent explicitly. Auto-detection is not
   used — short chunks are unreliable to detect and detection can flip mid-session.
-- **FR-4.5** `[A]` The `prompt` parameter carries **only** the manually authored static
+- **FR-4.5** `[A]` The vocabulary carries **only** the manually authored static
   vocabulary from the active profile. Never prior transcript (D10).
 - **FR-4.6** `[A]` Requests for the two streams are issued concurrently and independently.
 - **FR-4.7** `[D]` Transient failures (timeout, 5xx) retry with exponential backoff and jitter,
@@ -239,10 +243,18 @@ VAD gating only. Per-process loopback is the V2 fix.
   server-stated delay is honoured** — `retry-after` header, falling back to parsing the delay
   from the error body. *Measured:* a fixed backoff waited ~1.4 s against a stated 3 s and gave
   up, losing the chunk.
+  *Amended 2026-12-30 `[D]`:* a chunk is no longer abandoned. It goes back in the queue and is
+  sent again after a pause that doubles up to 30 s; only one the provider refuses on its own
+  account is dropped, and the user is told how many were.
+- **FR-4.12** `[D]` **Lines are joined into fewer requests** (added 2026-12-30). A line is held
+  until the same side pauses for more than 1.5 s, 20 s have collected, or 10 s pass. An Ask sends
+  what is held at once. *Measured on a real meeting's timings:* 530 requests an hour instead of
+  1,244. The joining rules belong to the provider (`JoinOptions`).
 - **FR-4.8** `[A]` A failing STT provider must not stop capture or segmentation, so the
   session survives a transient outage.
-- **FR-4.11** `[D]` **A total STT outage must be visible.** `TranscribeAsync` returns null for
-  both "nothing was said" and "the provider is unreachable", which makes an outage look exactly
+- **FR-4.11** `[D]` **A total STT outage must be visible.** `TranscribeAsync` returns null only
+  for "nothing was said"; a failure is a `TranscriptionException`. *Until 2026-12-30 both were
+  null, so failed lines were dropped and counted as silence.* An outage otherwise looks exactly
   like a quiet room — a healthy indicator over an empty transcript. `ITranscriber` therefore
   raises `AttemptCompleted(bool)` per segment, and the session reports itself degraded after
   `TranscriptionFailureThreshold` consecutive failures (default 4, so one dropped chunk does not
@@ -250,13 +262,14 @@ VAD gating only. Per-process loopback is the V2 fix.
 - **FR-4.9** `[D]` Out-of-order responses are reordered by chunk start timestamp before
   insertion into the transcript.
 - **FR-4.10** `[A]` Requests are **paced client-side beneath the provider's rate limit**, with
-  one budget shared across both channels and retries counted against it. Groq caps Whisper at
-  **20 requests/minute on every plan** (2,000/day, 28,800 audio seconds/day), and a live
-  two-channel meeting produces roughly 15–25 requests a minute on its own — so this is a
-  standing constraint of the design, not a testing artifact. Waiting for a slot is strictly
+  one budget shared across both channels and retries counted against it. Google allows 30
+  requests a minute and 300 a day on the free tier, and 150 a minute and 1,500 a day on the
+  first paid one (checked 2026-12-29), so the app keeps to 27 a minute on any tier; joined lines
+  need about nine. A live two-channel meeting produces 15–25 lines a minute, so without joining
+  this is a standing constraint of the design, not a testing artifact. Waiting for a slot is strictly
   better than being refused: a 429 costs the round trip *and* loses the chunk.
   *Measured:* without pacing, a four-configuration sweep dropped 53 of ~106 requests. With it,
-  zero. The cap is per key; a second concurrent user would exhaust it immediately.
+  zero. (Both under Groq's cap of 20.)
   The per-request timeout starts **after** a slot is acquired, never before: it bounds the
   provider, not the queue. *Fixed 2026-10-06:* it used to start first, so a segment paced
   for longer than the 20 s timeout expired unsent, spending a slot and an attempt each time.
@@ -308,16 +321,22 @@ VAD gating only. Per-process loopback is the V2 fix.
 - **FR-6.10** `[A]` Model choice is the dominant latency lever, not STT.
   *Measured first-token: `gemini-3.5-flash-lite` ~870 ms, `gemini-3.1-flash-lite` ~900 ms,
   `gemini-3.5-flash` ~1.1-1.5 s, `gemini-3.7-flash` ~1.75 s, against a Groq STT stage of
-  388 ms.* **Default is `gemini-3.6-flash`** (changed 2026-10-06; V1 shipped with
-  `gemini-3.5-flash-lite`). Compare with `spike ask --transcript` before changing.
+  388 ms.* **Default is `gemini-helium`** since 2026-12-30, asked for
+  by the user and measured that day at 1.6 s to first text (backlog §10). Before it, `gemini-3.6-flash` (from
+  2026-10-06; V1 shipped with `gemini-3.5-flash-lite`). Compare with `spike ask --transcript` before changing.
   *Why it changed:* on the same two-party transcript, ending in a question the profile only
   partly answers, both Flash-Lite models stated review timelines the profile never gave them
   ("takes days", "two weeks") in most runs; `3.6-flash` invented nothing in seven. The cost is
   ~0.5 s: first token 1.35–1.9 s against 0.84–1.3 s for `3.5-flash-lite`, both measured as a
   fresh process per run, so warm figures should be lower. `3.8-flash` is unsuitable: it
   rejects `Minimal`, and at `Low` still thought for ~490 tokens in some runs (2–7 s, answer
-  truncated). A stored `geminiModel` overrides this default, so an existing install keeps its
-  model until it is changed in Settings.
+  truncated). *Since 2026-12-30* a model is stored only when it differs from the default, so a
+  better default reaches existing installs; the older `geminiModel` value is ignored.
+- **FR-6.13** `[D]` **An answer has a time limit and a backup** (added 2026-12-30). A model that
+  has not begun within 6 s, fails or returns nothing is given up on and a second model is asked
+  (`gemini-3.5-flash-lite`; the same model again when there is none). The notes say when the
+  backup wrote them, since it once stated figures the profile never gave. An answer that stops for
+  6 s is kept and marked as cut short.
 - **FR-6.11** `[A]` Thinking-config support varies **within** a provider's model family:
   `gemini-3.5-flash-lite` rejected `ThinkingBudget = 0`, and `3.7-flash` / `3.8-flash` reject
   `ThinkingLevel = Minimal`. Sending the config must therefore be recoverable — on an
@@ -414,7 +433,9 @@ every binding is configurable and every failure is surfaced rather than swallowe
   fallback).
 - **FR-8.3** `[A]` Hotkeys must work while another application (PowerPoint, Teams) holds focus.
 - **FR-8.4** `[A]` Panic hide is strictly one-way. It must never be the key that reveals the
-  overlay.
+  overlay. *Amended 2026-12-30 `[D]`:* the overlay stays hidden for the rest of that meeting, and
+  comes back when another is started. It used to stay hidden until the app was restarted, so the
+  next meeting ran with nothing on screen.
 
 ### 4.9 Context profiles
 
@@ -427,7 +448,7 @@ every binding is configurable and every failure is surfaced rather than swallowe
   | `Product` | What is being sold or discussed. |
   | `Objections` | Known objections and preferred responses. |
   | `Notes` | Free-form meeting context, attendees, agenda. |
-  | `Vocabulary` | **Manually written**, ≤224 tokens. Proper nouns, product names, jargon, attendee names. Fed verbatim to Whisper's `prompt`. |
+  | `Vocabulary` | **Manually written**, up to 1,000 terms. Proper nouns, product names, jargon, attendee names. Sent to the transcriber as separate terms. |
   | `Language` | ISO-639-1 for the session (STT input and AI output). |
   | `Labels` | Channel-to-speaker-name overrides. |
 
@@ -464,7 +485,7 @@ every binding is configurable and every failure is surfaced rather than swallowe
   headers.
 - **FR-10.4** `[A]` Keys are passed in headers only, never in URLs or query strings.
 - **FR-10.5** `[D]` The UI masks keys on display and offers a per-provider validity check.
-  *The check itself is `Core/Configuration/ProviderCheck.cs` — a model listing per provider,
+  *The check itself is `CheckAsync` on each class in `Core/Providers` — a model listing per provider,
   the cheapest authenticated call each offers, which proves the key, the network and the
   endpoint together. Masking is `SecretStore.Mask`. The buttons that call these arrive with the
   settings window.*
@@ -575,17 +596,18 @@ MeetingAssist.Tests    Unit tests
 ```
 Core/
   Audio/          capture, resampling, VAD, flushable segmenter, WAV playback source
-  Transcription/  ITranscriptionSession + Providers/Groq/
-  Assistant/      IAssistant + Providers/Gemini/, prompt builder, style templates
+  Providers/      which company does what: AiProviders, and one class per provider
+  Transcription/  ITranscriber, its HTTP bases and one class per provider
+  Assistant/      IAnswerModel, time limits and backup, prompt builder, style templates
   Session/        orchestrator, transcript store, cost meter
   Interop/        Win32 P/Invoke: display affinity, hotkeys, window styles
   Profiles/       context profile model + JSON persistence
 ```
 
-**Provider swappability comes from the interfaces in `Transcription/` and `Assistant/` plus
-their DI registration in `App`, not from project boundaries (D26).** Swapping Groq for
-Deepgram, or Gemini for OpenAI, means adding a class under `Providers/` and changing one
-registration line. A separate assembly would add no isolation that `internal` and code review
+**Provider swappability comes from the interfaces in `Providers/`, `Transcription/` and
+`Assistant/`, not from project boundaries (D26).** Changing provider means adding a class under
+`Providers/` and naming it in `AiProviders`; the pages and warnings follow (development.md has
+the steps). A separate assembly would add no isolation that `internal` and code review
 do not already provide for one developer.
 
 `Spike` references `Core` and constructs the pipeline directly, with no WPF dependency
@@ -680,7 +702,7 @@ The FOCUS block repeats the final window verbatim under a marker such as `--- mo
 | Audio | NAudio | `[D]` | `WasapiCapture`, `WasapiLoopbackCapture`, resampling. |
 | AI — Gemini | `Google.GenAI` | `[A]` | Official Google SDK. See §8.1. |
 | AI — abstraction | `Microsoft.Extensions.AI` `IChatClient`, obtained via `Google.GenAI`'s `.AsIChatClient(modelId)` | `[A]` | Swapping provider is a DI registration change. |
-| STT | Groq `whisper-large-v3-turbo`, HTTP multipart | `[A]` | |
+| STT | Google `gemini-transcribe-1`, HTTP | `[A]` | Groq until 2026-12-29. |
 | Persistence | SQLite (`Microsoft.Data.Sqlite`) | `[D]` | Transcripts only. |
 | Secrets | DPAPI (`System.Security.Cryptography.ProtectedData`) | `[D]` | Requires the NuGet package on .NET Core+. |
 | Logging | Serilog, rolling file, structured, key-redacting | `[D]` | |
@@ -803,7 +825,7 @@ up claiming more than it has earned:
 | 4 | The just-spoken sentence is in the transcript | **Verified (PoC)** | The flush-on-Ask path (D7), confirmed in live conversation. |
 | 5 | Correct speaker attribution across 45 minutes | **Built, awaiting the user** | Attribution is per-channel by construction, so it cannot drift; the 45-minute claim is the part only a real meeting can settle. |
 | 6 | No mouse interaction, no focus change during a session | **Verified** | `WS_EX_NOACTIVATE \| WS_EX_TOOLWINDOW`; every session action has a global hotkey. *Caveat: the settings window is an ordinary focusable window — it is a between-meetings surface, and it is capture-excluded.* |
-| 7 | Panic hide removes all windows and does not toggle back | **Verified** | One-way flag in `OverlayWindow.Panic`; the settings window is force-closed without the unsaved-changes prompt. The settings window no longer uses `MessageBox`, which would have been a non-excluded top-level window able to block it. |
+| 7 | Panic hide removes all windows and does not toggle back | **Verified** | One-way state in `PanicState`; the settings window is force-closed without the unsaved-changes prompt. The settings window no longer uses `MessageBox`, which would have been a non-excluded top-level window able to block it. |
 | 8 | 30 s network loss degrades visibly and recovers without restart | **Verified (unit)** | `ResilienceTests` cover device loss and recovery, provider outage and recovery, give-up after retries, and a health change arriving mid-Ask. *The adapter-disable run is the user's manual check.* |
 | 9 | No plaintext keys on disk or in logs | **Verified** | `SecretStoreTests` assert the DPAPI file does not contain the key in UTF-8 or UTF-16, and that no key reaches a real Serilog sink. Confirmed live: the smoke run migrated 4 secrets and deleted the plaintext file. |
 | 10 | The full pipeline runs from WAV files with no live meeting | **Verified (PoC)** | `spike` fixtures; also wired into the app's Playback tab. |

@@ -80,7 +80,7 @@ public static class Program
           transcribe --fixture NAME [options]  Transcribe a fixture and print the transcript
           sweep --fixture NAME --chunks 2,3,4  Compare chunk lengths side by side
           compare --fixture NAME [--stt LIST]  Compare transcription providers side by side
-                                               (default groq,groq-v3,xai,elevenlabs)
+                                               (default google,xai,elevenlabs)
           models [--filter TEXT]               List Gemini models this key can use
           ask --fixture NAME                   One Ask over a fixture (offline, no mic)
           ask --transcript FILE                One Ask over a canned transcript (no audio)
@@ -96,21 +96,21 @@ public static class Program
           --max-chunk SEC     Hard cap on chunk length (default 8)
           --hangover MS       Trailing silence that ends an utterance (default 400)
           --window SEC        Ask window for narrow queries (default 60)
-          --no-vocab          Disable Whisper vocabulary priming (for A/B)
+          --no-vocab          Send no vocabulary (for A/B)
           --fake-stt          Offline STT stub: exercise the pipeline with no key
-          --stt NAME          Transcription provider: groq (default), groq-v3, xai, elevenlabs
-          --stt-model ID      Model id for xai or elevenlabs, overriding their default
-          --rpm N             Groq request cap per minute (default 18, under the free plan's 20)
-          --thinking LEVEL    minimal (default), low, medium, high; off sends no config
+          --stt NAME          Transcription provider: google (default), xai, elevenlabs
+          --stt-model ID      Transcription model id, overriding the provider's default
+          --rpm N             Google request cap per minute (default 27, under the free tier's 30)
+          --thinking LEVEL    minimal (default), low, medium, high; off sends no config; without a backup model
           --realtime          Play fixtures at real speed instead of as fast as possible
           --verbose           Debug logging
 
         Environment:
-          GROQ_API_KEY        Required for transcribe / sweep / live
+          AI_MEETING_ASSIST_GEMINI_API_KEY   The key; without it, the one saved in the app
+          MA_ANSWER_MODEL, MA_BACKUP_MODEL,  Override the models set on the app's Keys page
+          MA_STT_MODEL                       (MA_BACKUP_MODEL=none for no backup)
           XAI_API_KEY         Required for --stt xai
           ELEVENLABS_API_KEY  Required for --stt elevenlabs
-          GEMINI_API_KEY      Required for live (Ask)
-          GEMINI_MODEL        Override the model id (default gemini-3.6-flash)
         """);
 }
 

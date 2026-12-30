@@ -6,6 +6,7 @@ using MeetingAssist.Core.Profiles;
 using MeetingAssist.Core.Session;
 using MeetingAssist.Core.Transcription;
 using MeetingAssist.Core.Configuration;
+using MeetingAssist.Core.Providers;
 
 namespace MeetingAssist.Spike.Commands;
 
@@ -35,12 +36,7 @@ public static class AskCommand
         else
         {
             var dir = Options.FixtureDir(cli, config);
-            var sttOptions = new TranscriptionOptions
-            {
-                ModelId = config.SttModel,
-                Language = cli.Get("language") ?? profile.Language,
-                Vocabulary = cli.Has("no-vocab") ? "" : profile.Vocabulary
-            };
+            var sttOptions = Options.Transcription(cli, config, profile);
             var transcriber = Options.Transcriber(cli, config, sttOptions);
 
             Console.WriteLine($"Fixture:    {Path.GetFullPath(dir)}");
@@ -59,8 +55,12 @@ public static class AskCommand
             return 1;
         }
 
-        using var assistant = new GeminiAssistant(config.RequireGeminiKey(), config.GeminiModel, Thinking(cli));
-        Console.WriteLine($"\nAssistant:  {config.GeminiModel}");
+        // --thinking measures one model at one level, so it goes without the backup.
+        using var assistant = new CueAssistant(cli.Get("thinking") is null
+            ? AiProviders.CreateAnswerModel(config)
+            : new ResilientAnswerModel(new GeminiAnswerModel(
+                config.RequireKey(GoogleProvider.Instance), config.AnswerModel, Thinking(cli))));
+        Console.WriteLine($"\nAssistant:  {config.AnswerModel}");
 
         var history = store.All();
         var focus = store.GetWindow(window);

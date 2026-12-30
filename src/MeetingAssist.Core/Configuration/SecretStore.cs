@@ -38,10 +38,7 @@ public enum SecretMigration
 /// </summary>
 public sealed class SecretStore
 {
-    public const string GroqApiKey = "groqApiKey";
     public const string GeminiApiKey = "geminiApiKey";
-    public const string GeminiModel = "geminiModel";
-    public const string SttModel = "sttModel";
 
     private static readonly JsonSerializerOptions Json = new() { WriteIndented = false };
 

@@ -5,7 +5,7 @@ namespace MeetingAssist.Core.Mock;
 
 /// <summary>
 /// The voices installed with Windows, through System.Speech. Local, free and instant, at the
-/// cost of sounding synthetic — Whisper transcribes them cleanly, which is what matters for a
+/// cost of sounding synthetic — they transcribe cleanly, which is what matters for a
 /// rehearsal.
 /// </summary>
 public sealed class WindowsVoice : IVoice

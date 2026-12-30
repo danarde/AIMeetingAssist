@@ -34,6 +34,12 @@ public sealed class MeetingSession : IDisposable
     private readonly string? _styleTemplate;
 
     private readonly List<ChannelPipeline> _pipelines = [];
+
+    /// <summary>
+    /// Pipelines whose device failed while lines were still being transcribed. The rebuilt channel
+    /// takes their place, but the lines are the meeting's: an Ask and a stop still wait for them.
+    /// </summary>
+    private readonly List<ChannelPipeline> _finishing = [];
     private readonly Lock _pipelineGate = new();
     private readonly HashSet<AudioChannelKind> _unhealthyChannels = [];
 
@@ -43,6 +49,12 @@ public sealed class MeetingSession : IDisposable
 
     /// <summary>Kept across a pause, so segments after it sort after the ones before it.</summary>
     private TimeBase? _timeBase;
+
+    /// <summary>The stop in progress, if any; whoever asks again gets the same one.</summary>
+    private Task? _stopping;
+
+    /// <summary>Lines lost before the current stretch of capture; see <see cref="LinesLost"/>.</summary>
+    private int _lost;
 
     /// <summary>The pause in progress, so a resume or stop pressed during it waits for it.</summary>
     private Task _pausing = Task.CompletedTask;
@@ -66,6 +78,11 @@ public sealed class MeetingSession : IDisposable
     private int _sttFailures;
     private bool _thinking;
 
+    /// <summary>
+    /// Counts Asks, so one that was superseded cannot report on the one that replaced it.
+    /// </summary>
+    private int _asks;
+
     public MeetingSession(
         ContextProfile profile,
         ITranscriber transcriber,
@@ -87,7 +104,7 @@ public sealed class MeetingSession : IDisposable
         // Injectable so tests and the WAV playback mode (FR-12.x) drive the same code path
         // the live app does.
         _sourceFactory = sourceFactory
-            ?? ((channel, timeBase) => new WasapiAudioSource(channel, timeBase));
+            ?? ((channel, timeBase) => WasapiAudioSource.Open(channel, timeBase));
 
         // Subscribed once, here rather than per-Start, so repeated sessions cannot end up with
         // a segment written twice. The handler reads the *current* session id at call time.
@@ -121,20 +138,21 @@ public sealed class MeetingSession : IDisposable
 
     public DateTimeOffset StartedAt { get; private set; }
 
-    /// <summary>Flush timeout for the Ask path. Measured STT p95 is 587 ms (findings, §5.1).</summary>
-    public TimeSpan FlushTimeout { get; init; } = TimeSpan.FromMilliseconds(1500);
+    /// <summary>
+    /// How long an Ask waits for the latest words to be transcribed. The Google model took 0.8 s
+    /// typically and 1.3 s at most (2026-12-29); answering without them is worse than waiting.
+    /// </summary>
+    public TimeSpan FlushTimeout { get; init; } = TimeSpan.FromSeconds(3);
 
     /// <summary>How long <see cref="StopAsync"/> waits for queued transcript writes to land.</summary>
     public TimeSpan StorageFlushTimeout { get; init; } = TimeSpan.FromSeconds(5);
 
     /// <summary>
-    /// How many times a failed capture channel is rebuilt before it is given up on (FR-2.6).
-    /// A device that comes back — a headset replugged, a driver restarted — must not require
-    /// the user to notice, stop the meeting and start it again.
+    /// The pause before a failed capture channel is rebuilt (FR-2.6); each attempt doubles it, up
+    /// to 15 s, and it starts over once the channel has recovered. A channel is never given up on
+    /// while the meeting runs: a headset can be away for longer than any count of attempts, and
+    /// the user must not have to notice, stop the meeting and start it again.
     /// </summary>
-    public int DeviceRetryAttempts { get; init; } = 6;
-
-    /// <summary>First backoff delay; each attempt doubles it, capped at 15 s.</summary>
     public TimeSpan DeviceRetryDelay { get; init; } = TimeSpan.FromSeconds(1);
 
     /// <summary>
@@ -168,8 +186,14 @@ public sealed class MeetingSession : IDisposable
     /// </summary>
     public TimeSpan DrainTimeout { get; init; } = TimeSpan.FromSeconds(20);
 
-    /// <summary>Segments the last pause or stop gave up on after <see cref="DrainTimeout"/>.</summary>
+    /// <summary>Lines the last pause or stop gave up on after <see cref="DrainTimeout"/>.</summary>
     public int LastAbandoned { get; private set; }
+
+    /// <summary>
+    /// Lines of this meeting that are missing from its transcript for good: given up on at a pause
+    /// or the stop, or refused by the provider. The user is told; they used to vanish.
+    /// </summary>
+    public int LinesLost => _lost + Pipelines().Sum(p => p.SegmentsLost);
 
     /// <summary>
     /// The loudest sound on each channel since the last call (RMS, 0–1), for the overlay's
@@ -181,8 +205,8 @@ public sealed class MeetingSession : IDisposable
         foreach (var pipeline in Pipelines())
         {
             var peak = pipeline.TakePeak();
-            if (pipeline.Channel == AudioChannelKind.Mic) mic = peak;
-            else loopback = peak;
+            if (pipeline.Channel == AudioChannelKind.Mic) mic = Math.Max(mic, peak);
+            else loopback = Math.Max(loopback, peak);
         }
         return (mic, loopback);
     }
@@ -281,6 +305,13 @@ public sealed class MeetingSession : IDisposable
     /// <summary>A meeting is in progress: started and not stopped, whether capturing or paused.</summary>
     public bool IsRunning => _active;
 
+    /// <summary>
+    /// A stop is finishing the transcript. The meeting is still running until it is done, so
+    /// nothing else can start in it: a new one that did took over its id, its channels and its
+    /// lines, and neither was recorded properly.
+    /// </summary>
+    public bool IsStopping => _active && _stopping is not null;
+
     /// <summary>In progress but not listening; the transcript is kept for when it resumes.</summary>
     public bool IsPaused => _paused;
 
@@ -304,8 +335,10 @@ public sealed class MeetingSession : IDisposable
         Repository?.StartSession(SessionId, _profile.Name, StartedAt, Kind);
 
         _active = true;
+        _stopping = null;
         _paused = false;
         _thinking = false;
+        _lost = 0;
         _behind = false;
         _timeBase = new TimeBase();
         StartCapture();
@@ -327,7 +360,7 @@ public sealed class MeetingSession : IDisposable
     /// </summary>
     public Task PauseAsync()
     {
-        if (!_active || _paused) return _pausing;
+        if (!_active || _paused || IsStopping) return _pausing;
         _paused = true;
         RefreshState();
         return _pausing = PauseCoreAsync();
@@ -353,7 +386,7 @@ public sealed class MeetingSession : IDisposable
     public async Task ResumeAsync()
     {
         await _pausing.ConfigureAwait(false);
-        if (!_active || !_paused) return;
+        if (!_active || !_paused || IsStopping) return;
         _paused = false;
 
         StartCapture();
@@ -369,6 +402,7 @@ public sealed class MeetingSession : IDisposable
         lock (_pipelineGate)
         {
             _pipelines.Clear();
+            _finishing.Clear();
             _unhealthyChannels.Clear();
         }
 
@@ -381,7 +415,7 @@ public sealed class MeetingSession : IDisposable
     /// <summary>
     /// Stops listening, then gives what was already heard <see cref="DrainTimeout"/> to be
     /// transcribed. Cancelling it all at once lost the last 15-20 minutes of a real meeting's
-    /// saved transcript: everything still queued behind the free plan's rate limit.
+    /// saved transcript: everything still queued behind the provider's rate limit.
     /// </summary>
     private async Task StopCaptureAsync()
     {
@@ -393,7 +427,7 @@ public sealed class MeetingSession : IDisposable
         LastAbandoned = 0;
 
         await capture.CancelAsync().ConfigureAwait(false);
-        var running = Task.WhenAll(_running);
+        var running = FinishAsync(_running);
         try
         {
             try
@@ -402,7 +436,7 @@ public sealed class MeetingSession : IDisposable
             }
             catch (TimeoutException)
             {
-                LastAbandoned = Backlog.Count;
+                LastAbandoned = Pipelines().Sum(p => p.Unfinished);
                 Log.Warning("{Count} segment(s) were still waiting to be transcribed after {Timeout}; "
                             + "they are missing from the transcript", LastAbandoned, DrainTimeout);
                 await transcription!.CancelAsync().ConfigureAwait(false);
@@ -420,14 +454,30 @@ public sealed class MeetingSession : IDisposable
             _running = [];
 
             // A stopped pipeline has nothing to flush, so an Ask while paused must not wait on it.
-            lock (_pipelineGate) _pipelines.Clear();
+            var lost = LinesLost + LastAbandoned;
+            lock (_pipelineGate)
+            {
+                _pipelines.Clear();
+                _finishing.Clear();
+            }
+            _lost = lost;
+        }
+
+        // The channels stop first: until then one of them may still be handing a pipeline over.
+        async Task FinishAsync(Task[] channels)
+        {
+            await Task.WhenAll(channels).ConfigureAwait(false);
+            await Task.WhenAll(Pipelines().Select(p => p.Completion)).ConfigureAwait(false);
         }
     }
 
-    /// <summary>Snapshot, so a rebuild mid-Ask cannot mutate the list being iterated.</summary>
+    /// <summary>
+    /// Every pipeline with lines of this meeting. A snapshot, so a rebuild mid-Ask cannot mutate
+    /// the list being iterated.
+    /// </summary>
     private ChannelPipeline[] Pipelines()
     {
-        lock (_pipelineGate) return [.. _pipelines];
+        lock (_pipelineGate) return [.. _pipelines, .. _finishing];
     }
 
     private ChannelPipeline SwapIn(AudioChannelKind channel, TimeBase timeBase)
@@ -439,6 +489,7 @@ public sealed class MeetingSession : IDisposable
 
         lock (_pipelineGate)
         {
+            _finishing.AddRange(_pipelines.Where(p => p.Channel == channel && (!p.Completion.IsCompleted || p.SegmentsLost > 0)));
             _pipelines.RemoveAll(p => p.Channel == channel);
             _pipelines.Add(pipeline);
         }
@@ -481,37 +532,24 @@ public sealed class MeetingSession : IDisposable
         AudioChannelKind channel, TimeBase timeBase, CancellationToken ct, CancellationToken transcription)
     {
         var delay = DeviceRetryDelay;
+        var failures = 0;
 
-        for (var attempt = 0; attempt <= DeviceRetryAttempts && !ct.IsCancellationRequested; attempt++)
+        while (!ct.IsCancellationRequested)
         {
-            ChannelPipeline pipeline;
             try
             {
-                pipeline = SwapIn(channel, timeBase);
-            }
-            catch (Exception ex)
-            {
-                // Constructing the source itself failed, which counts as a failed attempt.
-                Log.Error(ex, "Channel {Channel} could not be created", channel);
-                MarkChannel(channel, healthy: false);
-
-                var next = await WaitBeforeRetryAsync(channel, attempt, delay, ct).ConfigureAwait(false);
-                if (next is null) return;
-                delay = next.Value;
-                continue;
-            }
-
-            try
-            {
+                // Constructing the source can fail as well, and counts the same.
+                var pipeline = SwapIn(channel, timeBase);
                 var run = pipeline.RunAsync(ct, transcription);
 
                 // A capture device that is going to fail fails almost at once, so surviving the
                 // settle window is what distinguishes a recovery from a retry loop.
                 if (await Task.WhenAny(run, Task.Delay(DeviceSettleTime, ct)).ConfigureAwait(false) != run)
                 {
-                    if (attempt > 0) Log.Information("Channel {Channel} recovered", channel);
+                    if (failures > 0) Log.Information("Channel {Channel} recovered", channel);
                     MarkChannel(channel, healthy: true);
                     delay = DeviceRetryDelay;
+                    failures = 0;
                 }
 
                 await run.ConfigureAwait(false);
@@ -526,51 +564,37 @@ public sealed class MeetingSession : IDisposable
             }
             catch (Exception ex)
             {
-                Log.Error(ex, "Channel {Channel} failed (attempt {Attempt})", channel, attempt + 1);
+                // In full once per outage: a device that stays away fails the same way every time.
+                failures++;
+                if (failures == 1) Log.Error(ex, "Channel {Channel} failed; trying again until it is back", channel);
+                else Log.Warning("Channel {Channel} is still failing after {Failures} attempts: {Reason}",
+                    channel, failures, ex.Message);
                 MarkChannel(channel, healthy: false);
-
-                var next = await WaitBeforeRetryAsync(channel, attempt, delay, ct).ConfigureAwait(false);
-                if (next is null) return;
-                delay = next.Value;
             }
-        }
-    }
 
-    /// <summary>
-    /// Waits out the backoff and returns the next delay to use, or null when the channel should
-    /// be given up on. A return value rather than a ref parameter because async methods cannot
-    /// take one.
-    /// </summary>
-    private async Task<TimeSpan?> WaitBeforeRetryAsync(
-        AudioChannelKind channel, int attempt, TimeSpan delay, CancellationToken ct)
-    {
-        if (attempt >= DeviceRetryAttempts)
-        {
-            Log.Error("Channel {Channel} gave up after {Attempts} attempts; it will not recover "
-                      + "without restarting the session", channel, DeviceRetryAttempts + 1);
-            return null;
+            try
+            {
+                await Task.Delay(delay, ct).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+            delay = delay * 2 > MaxDeviceRetryDelay ? MaxDeviceRetryDelay : delay * 2;
         }
-
-        try
-        {
-            await Task.Delay(delay, ct).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException)
-        {
-            return null;
-        }
-
-        var doubled = delay * 2;
-        return doubled > MaxDeviceRetryDelay ? MaxDeviceRetryDelay : doubled;
     }
 
     private static readonly TimeSpan MaxDeviceRetryDelay = TimeSpan.FromSeconds(15);
 
-    public async Task StopAsync()
+    /// <summary>
+    /// Ends the meeting once what was heard is transcribed. Asked for twice, it is the same stop.
+    /// </summary>
+    public Task StopAsync() => _active ? _stopping ??= StopCoreAsync() : Task.CompletedTask;
+
+    private async Task StopCoreAsync()
     {
-        if (!_active) return;
-        _active = false;
-        _paused = false;
+        // So that _stopping is set before anything here can finish and clear _active.
+        await Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
 
         try
         {
@@ -584,6 +608,8 @@ public sealed class MeetingSession : IDisposable
             _monitor = null;
             _behind = false;
             _thinking = false;
+            _paused = false;
+            _active = false;
             RefreshState();
 
             if (Repository is { } repository && SessionId != Guid.Empty)
@@ -618,73 +644,69 @@ public sealed class MeetingSession : IDisposable
     {
         if (_assistant is null)
         {
-            yield return "- Assistant is not configured — check the Gemini API key";
+            yield return "- Assistant is not configured — check the key on the Keys page";
             yield break;
         }
 
         var timer = new StageTimer("ask");
+        var ask = ++_asks;
         _thinking = true;
         RefreshState();
 
-        IReadOnlyList<TranscriptSegment> history = [];
-        IReadOnlyList<TranscriptSegment> focus = [];
-        var prepared = false;
+        // try/finally around all of it, not a trailing assignment: a superseded Ask is cancelled
+        // or abandoned at any point and a network failure throws, and either would otherwise
+        // leave the status indicator stuck on Thinking for the rest of the meeting — the exact
+        // untrustworthiness FR-7.6 exists to prevent. RefreshState then reports whatever the
+        // session's actual health is, which may have changed while the Ask was in flight.
         try
         {
-            await FlushAsync(ct).ConfigureAwait(false);
-            timer.Mark("flushDrained");
+            var upToDate = false;
+            string? problem = null;
+            try
+            {
+                upToDate = await FlushAsync(ct, window).ConfigureAwait(false);
+                timer.Mark("flushDrained");
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                // C# forbids yielding from a catch, so the failure is recorded and reported below.
+                Log.Error(ex, "Ask failed before reaching the assistant");
+                problem = "- Could not prepare the transcript — press Ask again";
+            }
 
-            history = Transcript.All();
-            focus = Transcript.GetWindow(window);
+            if (problem is not null)
+            {
+                yield return problem;
+                yield break;
+            }
+
+            var history = Transcript.All();
+            var focus = Transcript.GetWindow(window);
             timer.Mark("promptBuilt");
-            prepared = true;
-        }
-        catch (Exception ex)
-        {
-            // C# forbids yielding from a catch, so the failure is recorded and reported below.
-            Log.Error(ex, "Ask failed before reaching the assistant");
-            _thinking = false;
-            State = SessionState.Error;
-        }
 
-        if (!prepared)
-        {
-            yield return "- Could not prepare the transcript — press Ask again";
-            yield break;
-        }
+            // Answering on old text without saying so is how a real meeting got twenty minutes of
+            // notes about a topic long finished (backlog §5). The notes still come, as the newest
+            // speech is transcribed first, but the user knows what they may be missing.
+            var backlog = Backlog;
+            if (backlog.Count > 0 && (!upToDate || backlog.OldestAge >= LagThreshold))
+            {
+                Log.Warning("Ask with {Count} line(s) untranscribed, oldest {Age}", backlog.Count, backlog.OldestAge);
+                yield return $"- Note: {backlog.Count} line(s) from the last {Describe(backlog.OldestAge)} "
+                             + "are not transcribed yet; these notes may miss them\n";
+            }
 
-        // Answering on old text without saying so is how a real meeting got twenty minutes of
-        // notes about a topic long finished (backlog §5). The notes still come, as the newest
-        // speech is transcribed first, but the user knows what they may be missing.
-        var backlog = Backlog;
-        var lagNote = backlog.Count > 0 && backlog.OldestAge >= LagThreshold
-            ? $"- Note: {backlog.Count} line(s) from the last {Describe(backlog.OldestAge)} "
-              + "are not transcribed yet; these notes may miss them\n"
-            : null;
+            if (focus.Count == 0)
+            {
+                yield return _paused
+                    ? "- Nothing was transcribed before the pause"
+                    : "- Nothing transcribed yet — is the session recording?";
+                yield break;
+            }
 
-        if (focus.Count == 0)
-        {
-            _thinking = false;
-            RefreshState();
-            yield return _paused
-                ? "- Nothing was transcribed before the pause"
-                : "- Nothing transcribed yet — is the session recording?";
-            yield break;
-        }
-
-        // try/finally, not a trailing assignment: a superseded Ask is cancelled mid-stream and
-        // a network failure throws, and either would otherwise leave the status indicator stuck
-        // on Thinking for the rest of the meeting — the exact untrustworthiness FR-7.6 exists
-        // to prevent. RefreshState then reports whatever the session's actual health is, which
-        // may have changed to Degraded while the Ask was in flight.
-        if (lagNote is not null)
-        {
-            Log.Warning("Ask with {Count} segment(s) untranscribed, oldest {Age}", backlog.Count, backlog.OldestAge);
-            yield return lagNote;
-        }
-
-        try
-        {
             var first = true;
             await foreach (var chunk in _assistant
                 .AskAsync(new AssistRequest(_profile, history, focus, _styleTemplate), ct)
@@ -699,8 +721,11 @@ public sealed class MeetingSession : IDisposable
         }
         finally
         {
-            _thinking = false;
-            RefreshState();
+            if (ask == _asks)
+            {
+                _thinking = false;
+                RefreshState();
+            }
         }
     }
 
@@ -715,8 +740,13 @@ public sealed class MeetingSession : IDisposable
         return Transcript.All();
     }
 
-    private Task FlushAsync(CancellationToken ct) =>
-        Task.WhenAll(Pipelines().Select(p => p.FlushAndDrainAsync(FlushTimeout, ct)));
+    /// <summary>True when everything said within <paramref name="recent"/> (or at all) is transcribed.</summary>
+    private async Task<bool> FlushAsync(CancellationToken ct, TimeSpan? recent = null)
+    {
+        var drained = await Task.WhenAll(Pipelines().Select(p => p.FlushAndDrainAsync(FlushTimeout, ct, recent)))
+            .ConfigureAwait(false);
+        return drained.All(d => d);
+    }
 
     /// <summary>
     /// Checks the backlog every <see cref="LagCheckInterval"/>. A transcript that falls behind

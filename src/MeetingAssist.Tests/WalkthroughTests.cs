@@ -8,13 +8,11 @@ namespace MeetingAssist.Tests;
 public class WalkthroughTests
 {
     [Theory]
-    [InlineData(false, false, false, true)]
-    [InlineData(false, true, false, true)]
-    [InlineData(false, true, true, false)]
-    [InlineData(true, false, false, false)]
-    public void Opens_by_itself_only_once_and_only_without_both_keys(
-        bool shownBefore, bool groq, bool gemini, bool opens) =>
-        Assert.Equal(opens, Walkthrough.OpensAtStart(shownBefore, groq, gemini));
+    [InlineData(false, false, true)]
+    [InlineData(false, true, false)]
+    [InlineData(true, false, false)]
+    public void Opens_by_itself_only_once_and_only_without_a_key(bool shownBefore, bool hasEveryKey, bool opens) =>
+        Assert.Equal(opens, Walkthrough.OpensAtStart(shownBefore, hasEveryKey));
 
     [Fact]
     public void The_sample_profile_is_not_counted_as_prepared()

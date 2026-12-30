@@ -1,4 +1,5 @@
 using MeetingAssist.Core.Profiles;
+using MeetingAssist.Core.Transcription;
 
 namespace MeetingAssist.Tests;
 
@@ -103,7 +104,8 @@ public class ContextProfileTests
             Assert.False(string.IsNullOrWhiteSpace(profile.Meeting), profile.Name);
             Assert.False(string.IsNullOrWhiteSpace(profile.AboutMe), profile.Name);
             Assert.False(string.IsNullOrWhiteSpace(profile.Questions), profile.Name);
-            Assert.True(profile.Vocabulary.Length < 800, profile.Name);
+            // "A few dozen is plenty", says the guide.
+            Assert.InRange(Keyterms.From(profile.Vocabulary, int.MaxValue).Count, 1, 60);
         }
     }
 

@@ -19,7 +19,7 @@
             <StackPanel x:Name="Step1">
                 <TextBlock Style="{StaticResource PageTitle}" Text="How it works"/>
                 <TextBlock Style="{StaticResource PageLead}"
-                           Text="MeetingAssist listens to both sides of an online call and writes down what is said. When you press Ask, an AI reads the last minute together with the profile you prepared, and shows a few short notes in a small window only you can see. Here is an example, using the sample profile the app comes with."/>
+                           Text="MeetingAssist listens to both sides of an online call and writes down what is said. When you press Ask, an AI reads the conversation, above all the last minute, together with the profile you prepared, and shows a few short notes in a small window only you can see. Here is an example, using the sample profile the app comes with."/>
 
                 <Border Style="{StaticResource Card}">
                     <StackPanel>
@@ -68,35 +68,32 @@
                 </Border>
             </StackPanel>
 
-            <!-- 2. The two keys, where to get them, and whether they are saved. -->
+            <!-- 2. A key per AI provider in use (AiProviders), where to get it, and whether it is saved. -->
             <StackPanel x:Name="Step2">
-                <TextBlock Style="{StaticResource PageTitle}" Text="Add your two keys"/>
+                <TextBlock x:Name="KeysTitle" Style="{StaticResource PageTitle}"/>
                 <TextBlock Style="{StaticResource PageLead}"
-                           Text="The app uses two AI services, each with its own key. Both have a free tier, and making a key takes a minute."/>
+                           Text="The listening and the notes are done by an AI service, so the audio of your calls and your profile are sent to it. It needs a key of your own, which takes a minute to make."/>
 
                 <Border Style="{StaticResource Card}">
-                    <StackPanel>
-                        <TextBlock Text="Groq" FontWeight="SemiBold"/>
-                        <TextBlock Style="{StaticResource Hint}" Margin="0,2,0,6" Text="Turns speech into text."/>
-                        <StackPanel Orientation="Horizontal" Margin="0,0,0,20">
-                            <Button Style="{StaticResource Link}" Content="Get a Groq key" Click="OnOpenLink"
-                                    Tag="{x:Static local:Walkthrough.GroqKeysUrl}"/>
-                            <TextBlock x:Name="GroqStep" FontSize="12" Margin="20,0,0,0"/>
-                        </StackPanel>
-
-                        <TextBlock Text="Google Gemini" FontWeight="SemiBold"/>
-                        <TextBlock Style="{StaticResource Hint}" Margin="0,2,0,6"
-                                   Text="Writes the notes, and plays the other side when you rehearse."/>
-                        <StackPanel Orientation="Horizontal">
-                            <Button Style="{StaticResource Link}" Content="Get a Gemini key" Click="OnOpenLink"
-                                    Tag="{x:Static local:Walkthrough.GeminiKeysUrl}"/>
-                            <TextBlock x:Name="GeminiStep" FontSize="12" Margin="20,0,0,0"/>
-                        </StackPanel>
-                    </StackPanel>
+                    <ItemsControl x:Name="KeyList">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <StackPanel Margin="0,0,0,8">
+                                    <TextBlock Text="{Binding Service}" FontWeight="SemiBold"/>
+                                    <TextBlock Style="{StaticResource Hint}" Margin="0,2,0,6" Text="{Binding Job}"/>
+                                    <StackPanel Orientation="Horizontal">
+                                        <Button Style="{StaticResource Link}" Content="Get a key" Click="OnOpenLink"
+                                                Tag="{Binding KeysUrl}"/>
+                                        <TextBlock Text="{Binding Status}" Foreground="{Binding Colour}" FontSize="12" Margin="20,0,0,0"/>
+                                    </StackPanel>
+                                </StackPanel>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
                 </Border>
 
                 <TextBlock Style="{StaticResource Hint}"
-                           Text="Copy each key, then on the Keys page paste it, press Test and Save. On Groq's free plan a busy meeting can make the transcript fall behind; its paid Developer plan keeps up."/>
+                           Text="Copy the key, paste it on the Keys page, press Test, then Save. A free key is enough to try the app, but its daily limit covers well under an hour of a busy meeting; turn on billing in Google AI Studio before you rely on it."/>
                 <Button Style="{StaticResource Quiet}" Content="Open Keys" HorizontalAlignment="Left"
                         Tag="{x:Static local:Section.Keys}" Click="OnOpenSection"/>
             </StackPanel>

@@ -2,6 +2,7 @@ using System.Diagnostics;
 using MeetingAssist.Core.Assistant;
 using MeetingAssist.Core.Audio;
 using MeetingAssist.Core.Configuration;
+using MeetingAssist.Core.Providers;
 using MeetingAssist.Core.Mock;
 using MeetingAssist.Core.Session;
 using MeetingAssist.Core.Transcription;
@@ -38,16 +39,17 @@ public static class MockCommand
         IVoice voice = cli.Has("speak")
             ? Voices.Create(
                 Enum.Parse<VoiceEngine>(cli.Get("engine") ?? nameof(VoiceEngine.Gemini), ignoreCase: true),
-                cli.Get("voice"), profile.Language, config.GeminiApiKey)
+                cli.Get("voice"), profile.Language, config.KeyFor(GoogleProvider.Instance))
             : new SilentVoice();
 
+        using var completion = AiProviders.CreateAnswerModel(config);
         using var mock = new MockCall(
             profile,
-            new GeminiAssistant(config.RequireGeminiKey(), config.GeminiModel),
+            completion,
             voice,
             _ => Task.FromResult(store.All()));
 
-        Console.WriteLine($"Counterpart: \"{profile.LoopbackLabel}\" on {config.GeminiModel}, voice: {voice.Description}");
+        Console.WriteLine($"Counterpart: \"{profile.LoopbackLabel}\" on {config.AnswerModel}, voice: {voice.Description}");
         Console.WriteLine($"Brief:       {(string.IsNullOrWhiteSpace(profile.MockBrief) ? "(none: plays the meeting notes)" : $"{profile.MockBrief.Length} characters")}");
 
         var at = store.All().LastOrDefault()?.End ?? TimeSpan.Zero;

@@ -1,4 +1,4 @@
-<!-- The two API keys, the Groq plan and the model names. -->
+<!-- A key for each AI provider in use, and the model names. -->
 <UserControl x:Class="MeetingAssist.App.Main.Pages.KeysPage"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
@@ -10,51 +10,34 @@
     <ScrollViewer x:Name="Scroller" Style="{StaticResource Page}">
         <StackPanel Style="{StaticResource PageBody}">
             <TextBlock Style="{StaticResource PageTitle}" Text="Keys"/>
-            <TextBlock Style="{StaticResource PageLead}"
-                       Text="Groq turns speech into text; Gemini writes the answers and plays the other party in a rehearsal."/>
+            <TextBlock x:Name="Lead" Style="{StaticResource PageLead}"/>
 
-            <TextBlock Style="{StaticResource Label}" Text="Groq API key (transcription)"/>
-            <PasswordBox x:Name="GroqKey" Width="480" HorizontalAlignment="Left"/>
-            <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
-                <Button Content="Test" Width="80" Click="OnTestGroq" Margin="0,0,10,0"/>
-                <TextBlock x:Name="GroqStatus" Text="" VerticalAlignment="Center" FontSize="12"/>
-            </StackPanel>
-            <TextBlock x:Name="GroqCurrent" Style="{StaticResource Hint}" Text=""/>
-
-            <TextBlock Style="{StaticResource Label}" Text="Groq plan"/>
-            <ComboBox x:Name="GroqPlanPicker" Width="480" HorizontalAlignment="Left">
-                <ComboBoxItem Content="Free (20 requests a minute)"/>
-                <ComboBoxItem Content="Developer, paid (400 requests a minute)"/>
-            </ComboBox>
-            <TextBlock Style="{StaticResource Hint}"
-                       Text="On the free plan a lively meeting can outrun the limit and the transcript falls behind; the overlay then says by how much. Applies to the next meeting."/>
-
-            <TextBlock Style="{StaticResource Label}" Text="Gemini API key (answers)"/>
-            <PasswordBox x:Name="GeminiKey" Width="480" HorizontalAlignment="Left"/>
-            <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
-                <Button Content="Test" Width="80" Click="OnTestGemini" Margin="0,0,10,0"/>
-                <TextBlock x:Name="GeminiStatus" Text="" VerticalAlignment="Center" FontSize="12"/>
-            </StackPanel>
-            <TextBlock x:Name="GeminiCurrent" Style="{StaticResource Hint}" Text=""/>
+            <!-- Filled from AiProviders.InUse. -->
+            <StackPanel x:Name="KeyBoxes"/>
 
             <Separator Margin="0,10,0,16" Background="{StaticResource Edge}"/>
 
             <StackPanel Orientation="Horizontal">
                 <StackPanel Width="280" Margin="0,0,16,0">
                     <TextBlock Style="{StaticResource Label}" Text="Answer model"/>
-                    <TextBox x:Name="GeminiModel"/>
+                    <TextBox x:Name="AnswerModel"/>
                 </StackPanel>
                 <StackPanel Width="280">
-                    <TextBlock Style="{StaticResource Label}" Text="Transcription model"/>
-                    <TextBox x:Name="SttModel"/>
+                    <TextBlock Style="{StaticResource Label}" Text="Backup answer model"/>
+                    <TextBox x:Name="BackupModel"/>
                 </StackPanel>
             </StackPanel>
             <TextBlock Style="{StaticResource Hint}"
-                       Text="Plain strings, so a new model needs no rebuild. Test checks that the answer model is one this key can actually use."/>
+                       Text="The backup is asked when the answer model is overloaded or does not start within a few seconds, and the notes then say so. Type none to have no backup."/>
+
+            <TextBlock Style="{StaticResource Label}" Text="Transcription model"/>
+            <TextBox x:Name="TranscriptionModel" Width="280" HorizontalAlignment="Left"/>
+            <TextBlock Style="{StaticResource Hint}"
+                       Text="To use a newer model, type its name here; the app needs no update. An empty box goes back to the default. Test checks that your key can use all of them."/>
 
             <TextBlock x:Name="KeyNotice" Style="{StaticResource Hint}" Text="" Foreground="{StaticResource Warn}"/>
             <TextBlock Style="{StaticResource Hint}"
-                       Text="Keys are encrypted with your Windows account and never written to the log. Leave a box empty to keep the key that is already stored. Environment variables, if set, override what is here."/>
+                       Text="Keys are encrypted with your Windows account and never written to the log. Leave a key box empty to keep the key that is already stored. Google may use what is sent with a free-tier key to improve its products; it does not with a paid one."/>
         </StackPanel>
     </ScrollViewer>
 </UserControl>

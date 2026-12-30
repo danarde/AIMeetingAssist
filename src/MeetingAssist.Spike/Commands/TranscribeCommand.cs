@@ -7,7 +7,7 @@ namespace MeetingAssist.Spike.Commands;
 
 /// <summary>
 /// Milestone 2: transcribe a fixture offline. This is where the central question gets its
-/// answer — is Whisper output at short chunk lengths good enough to feed a model?
+/// answer — is the output at short chunk lengths good enough to feed a model?
 /// </summary>
 public static class TranscribeCommand
 {
@@ -17,12 +17,7 @@ public static class TranscribeCommand
         var profile = config.LoadProfile();
         var segOptions = Options.Segmenter(cli);
 
-        var sttOptions = new TranscriptionOptions
-        {
-            ModelId = config.SttModel,
-            Language = cli.Get("language") ?? profile.Language,
-            Vocabulary = cli.Has("no-vocab") ? "" : profile.Vocabulary
-        };
+        var sttOptions = Options.Transcription(cli, config, profile);
 
         var transcriber = Options.Transcriber(cli, config, sttOptions);
 
@@ -44,6 +39,8 @@ public static class TranscribeCommand
         Console.WriteLine($"  segments cut:         {run.SegmentsSeen}");
         Console.WriteLine($"  transcribed:          {run.SegmentsTranscribed}");
         Console.WriteLine($"  empty (no text back): {run.SegmentsEmpty}");
+        Console.WriteLine($"  refused (missing):    {run.SegmentsLost}");
+        Console.WriteLine($"  requests:             {run.RequestsSent}");
         Console.WriteLine($"  audio sent:           {run.AudioSecondsSent:F1}s");
         Console.WriteLine($"  wall clock:           {run.WallClock.TotalSeconds:F1}s");
 

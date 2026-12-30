@@ -1,18 +1,14 @@
 using MeetingAssist.App.Main;
 using MeetingAssist.Core.Persistence;
-using MeetingAssist.Core.Transcription;
+using MeetingAssist.Core.Providers;
+using static MeetingAssist.Tests.Doubles;
 
 namespace MeetingAssist.Tests;
 
 /// <summary>The main window's Home section: what it warns about, and how past meetings read.</summary>
 public class HomeTests
 {
-    private static readonly WarningFacts AllWell = new()
-    {
-        GroqKey = true,
-        GeminiKey = true,
-        GroqPlan = GroqPlan.Developer
-    };
+    private static readonly WarningFacts AllWell = new();
 
     [Fact]
     public void Nothing_to_fix_means_no_warnings() =>
@@ -21,22 +17,29 @@ public class HomeTests
     [Fact]
     public void A_missing_key_says_what_stops_working_and_where_to_add_it()
     {
-        var warnings = HomeWarnings.From(AllWell with { GroqKey = false, GeminiKey = false });
+        var warning = Assert.Single(HomeWarnings.From(AllWell with { MissingKeys = [GoogleProvider.Instance] }));
 
-        Assert.Equal(2, warnings.Count);
-        Assert.All(warnings, w => Assert.Equal(Section.Keys, w.FixIn));
-        Assert.Contains("nothing will be transcribed", warnings[0].Text);
-        Assert.Equal("Open Keys", warnings[0].FixLabel);
+        Assert.Equal(Section.Keys, warning.FixIn);
+        Assert.Equal("Open Keys", warning.FixLabel);
+        Assert.StartsWith("No Google Gemini key: ", warning.Text);
+        Assert.Contains("nothing will be transcribed", warning.Text);
+        Assert.Contains("Ask cannot answer", warning.Text);
     }
 
     [Fact]
-    public void The_free_plan_is_flagged_only_when_there_is_a_Groq_key()
+    public void With_two_providers_each_missing_key_names_only_its_own_job()
     {
-        var withKey = HomeWarnings.From(AllWell with { GroqPlan = GroqPlan.Free });
-        Assert.Contains("free plan", Assert.Single(withKey).Text);
+        // The app must stay able to change provider: nothing on Home may assume there is one.
+        var speech = new FakeSpeechProvider();
+        var warnings = HomeWarnings.From(AllWell with
+        {
+            Transcription = speech,
+            MissingKeys = [speech, GoogleProvider.Instance]
+        });
 
-        var withoutKey = HomeWarnings.From(AllWell with { GroqPlan = GroqPlan.Free, GroqKey = false });
-        Assert.DoesNotContain(withoutKey, w => w.Text.Contains("free plan"));
+        Assert.Equal("No Speech Co key: nothing will be transcribed.", warnings[0].Text);
+        Assert.DoesNotContain("transcribed", warnings[1].Text);
+        Assert.Contains("Ask cannot answer", warnings[1].Text);
     }
 
     [Fact]
@@ -44,7 +47,7 @@ public class HomeTests
     {
         var warnings = HomeWarnings.From(AllWell with
         {
-            GroqKey = false,
+            MissingKeys = [GoogleProvider.Instance],
             NotHidden = ["The overlay (affinity did not stick)"]
         });
 

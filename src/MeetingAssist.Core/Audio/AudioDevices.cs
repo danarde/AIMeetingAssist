@@ -69,6 +69,40 @@ public static class AudioDevices
     }
 
     /// <summary>
+    /// The id of the playback device Windows is using now, or null when there is none. Asked every
+    /// couple of seconds during a meeting, so it stays quiet about failing.
+    /// </summary>
+    public static string? DefaultRenderId()
+    {
+        try
+        {
+            using var enumerator = new MMDeviceEnumerator();
+            using var device = enumerator.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
+            return device.ID;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    /// <summary>The device is present and usable now.</summary>
+    public static bool IsActive(string? deviceId)
+    {
+        if (string.IsNullOrWhiteSpace(deviceId)) return false;
+        try
+        {
+            using var enumerator = new MMDeviceEnumerator();
+            using var device = enumerator.GetDevice(deviceId);
+            return device?.State == DeviceState.Active;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
     /// Resolves a persisted endpoint id, or null when that device is no longer present — which
     /// is the normal outcome for a USB headset that is currently unplugged. Callers fall back to
     /// the Windows default rather than failing.

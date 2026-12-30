@@ -7,9 +7,9 @@ that into a profile, and hand it back as JSON they paste into the app.
 ## What the profile is for
 
 MeetingAssist transcribes a live online meeting: the user's microphone, and everyone else
-through the computer's audio. When the user presses a hotkey, the app sends the last minute
-or so of conversation, plus this profile, to a language model. The model replies with at most
-five short bullets that the user glances at while they keep talking.
+through the computer's audio. When the user presses a hotkey, the app sends the
+conversation so far, with the last minute marked, plus this profile, to a language model. The
+model replies with at most five short bullets that the user glances at while they keep talking.
 
 Apart from the conversation itself, the profile is all the model knows. A good profile means
 the bullets hold the right figure, name or prepared answer at the moment it is needed. A vague
@@ -44,7 +44,7 @@ negotiation, a salary review, a project kickoff, a parent-teacher meeting.
 | `meeting` | yes | **This meeting.** The goal, who is attending and who they are (name, role, what they care about), the agenda, what a good outcome looks like. Things the user wants to ask the other side belong here too. |
 | `aboutMe` | yes | **About me.** What the user brings: their role, relevant experience, the stories and figures they may want to mention, their offer or position. |
 | `questions` | yes | **Likely questions, with my answers.** Questions or pushback the user expects, one per line, each followed by the answer they want to give. See the format below. |
-| `vocabulary` | yes | Words a speech recogniser may mishear: names of people, companies, products, places, technologies, acronyms. Comma-separated, no sentences. **Under 800 characters**: the recogniser silently drops anything past its limit. |
+| `vocabulary` | yes | Words a speech recogniser may mishear: names of people, companies, products, places, technologies, acronyms. Comma-separated, no sentences. Only words that will come up and could be misheard: a few dozen is plenty, and anything past 1,000 terms is ignored. |
 | `language` | yes | The language the meeting is held in, as a two-letter code: `en`, `es`, `de`. Both the transcription and the bullets use it. |
 | `micLabel` | yes | How the user appears in the transcript: their first name, or `You`. |
 | `loopbackLabel` | yes | How everyone else appears. Everyone on the other side shares one audio channel, so this is one label: a name when it is one person (`Priya`), otherwise a role or organisation (`Sales team`, `Northwind`). |

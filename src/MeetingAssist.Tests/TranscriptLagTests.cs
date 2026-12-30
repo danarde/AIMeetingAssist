@@ -9,7 +9,7 @@ using static MeetingAssist.Tests.Doubles;
 namespace MeetingAssist.Tests;
 
 /// <summary>
-/// A transcript that falls behind (backlog §5). In a real meeting on Groq's free plan it fell
+/// A transcript that falls behind (backlog §5). In a real meeting it fell
 /// twenty minutes behind with the indicator on Recording throughout, every Ask answered on
 /// what had been said long before, and stopping threw the backlog away.
 /// </summary>
@@ -132,47 +132,6 @@ public class TranscriptLagTests
         await session.StopAsync();
     }
 
-    [Fact]
-    public async Task A_freed_slot_goes_to_the_newest_waiter()
-    {
-        var gate = new NewestFirstGate(1);
-        await gate.WaitAsync(default);
-
-        var order = new List<string>();
-        var older = gate.WaitAsync(default).ContinueWith(_ => { lock (order) order.Add("older"); gate.Release(); });
-        var newer = gate.WaitAsync(default).ContinueWith(_ => { lock (order) order.Add("newer"); gate.Release(); });
-
-        gate.Release();
-        await Task.WhenAll(older, newer).WaitAsync(TimeSpan.FromSeconds(5));
-
-        Assert.Equal(["newer", "older"], order);
-    }
-
-    [Fact]
-    public async Task A_cancelled_waiter_gives_up_its_place()
-    {
-        var gate = new NewestFirstGate(1);
-        await gate.WaitAsync(default);
-
-        using var cts = new CancellationTokenSource();
-        var cancelled = gate.WaitAsync(cts.Token);
-        var waiting = gate.WaitAsync(default);
-        var newest = gate.WaitAsync(cts.Token);
-        await cts.CancelAsync();
-
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => cancelled);
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => newest);
-
-        gate.Release();
-        await waiting.WaitAsync(TimeSpan.FromSeconds(5));
-    }
-
-    [Theory]
-    [InlineData(GroqPlan.Free, 18)]
-    [InlineData(GroqPlan.Developer, 360)]
-    public void Each_Groq_plan_is_paced_under_its_cap(GroqPlan plan, int perMinute) =>
-        Assert.Equal(perMinute, GroqTranscriber.RequestsPerMinute(plan));
-
     [Theory]
     [InlineData(8, "8 s")]
     [InlineData(89, "89 s")]
@@ -181,24 +140,7 @@ public class TranscriptLagTests
     public void A_lag_reads_in_seconds_then_minutes(int seconds, string expected) =>
         Assert.Equal(expected, MeetingSession.Describe(TimeSpan.FromSeconds(seconds)));
 
-    private static async Task Until(Func<bool> condition)
-    {
-        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(5);
-        while (!condition())
-        {
-            if (DateTime.UtcNow > deadline) throw new TimeoutException("condition not met within 5 s");
-            await Task.Delay(20);
-        }
-    }
-
-    private static async Task<string> Collect(IAsyncEnumerable<string> chunks)
-    {
-        var text = "";
-        await foreach (var chunk in chunks) text += chunk;
-        return text;
-    }
-
-    /// <summary>A provider that does not answer until told to: a throttled or stalled Groq.</summary>
+    /// <summary>A provider that does not answer until told to: throttled, or stalled.</summary>
     private sealed class HeldTranscriber : ITranscriber
     {
         private readonly TaskCompletionSource _answer = new(TaskCreationOptions.RunContinuationsAsynchronously);

@@ -4,7 +4,7 @@ using MeetingAssist.Core.Transcription;
 namespace MeetingAssist.Tests;
 
 /// <summary>
-/// The pacer exists because Groq caps Whisper at 20 requests/minute on every plan. Short
+/// The pacer exists because providers cap requests per minute. Short
 /// windows keep these tests fast; the behaviour under test is the shape of the window, not
 /// the specific minute.
 /// </summary>

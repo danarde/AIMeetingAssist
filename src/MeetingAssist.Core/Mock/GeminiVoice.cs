@@ -24,7 +24,7 @@ public sealed partial class GeminiVoice : IVoice
     /// Measured 2026-10-06, a 2-sentence line, first audio / whole stream: 3.8-flash-lite-tts
     /// 0.65–1.1 s / 1.8–2.5 s, 3.8-flash-tts 1.1–1.4 s / 4.2–4.6 s, 3.1-flash-tts-preview 0.9 s /
     /// 3.4 s, 2.5-flash-preview-tts 5–6 s (it does not stream). All four were word-perfect
-    /// through Whisper, so the fastest wins.
+    /// when transcribed (by Whisper, then in use), so the fastest wins.
     /// </summary>
     public const string DefaultModel = "gemini-3.8-flash-lite-tts";
 

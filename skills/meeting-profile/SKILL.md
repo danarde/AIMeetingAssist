@@ -18,7 +18,8 @@ In addition:
   questions at a time.
 - **Research when you can.** If web search is available, look up the organisation and public
   facts relevant to the meeting, and say which facts came from the web.
-- **Check the vocabulary length** before handing it back: under 800 characters.
+- **Check the vocabulary** before handing it back: only words that will come up and could be
+  misheard. A few dozen is plenty.
 - **Hand back one code block** with the JSON, then a short list of what you left out, guessed
   or could not confirm. Remind the user to copy the block and press **Paste from AI** on the
   app's Profile page.

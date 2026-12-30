@@ -8,14 +8,11 @@ public sealed record NumberedStep(int Number, string Text);
 
 /// <summary>
 /// What the Get started section decides and says, kept out of the window so it can be tested.
-/// The section walks through how the app works, the two keys, the profile and a first meeting.
+/// The section walks through how the app works, the key, the profile and a first meeting.
 /// </summary>
 public static class Walkthrough
 {
     public const int Steps = 4;
-
-    public const string GroqKeysUrl = "https://console.groq.com/keys";
-    public const string GeminiKeysUrl = "https://aistudio.google.com/apikey";
 
     /// <summary>The guide is not installed with the app, so it is read where it is published.</summary>
     public const string ProfileGuideUrl =
@@ -26,8 +23,7 @@ public static class Walkthrough
     /// is actually stored as well as from the flag: an update, or a reinstall over saved keys,
     /// opens on Home as it always did.
     /// </summary>
-    public static bool OpensAtStart(bool shownBefore, bool groqKey, bool geminiKey) =>
-        !shownBefore && !(groqKey && geminiKey);
+    public static bool OpensAtStart(bool shownBefore, bool hasEveryKey) => !shownBefore && !hasEveryKey;
 
     public static (string Text, bool Done) KeyStatus(string service, bool present) => present
         ? ($"{service} key saved", true)

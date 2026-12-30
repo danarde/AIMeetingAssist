@@ -42,18 +42,18 @@ dotnet build MeetingAssist.slnx
 .\app.cmd
 ```
 
-Then, in the app:
+The first time, the app opens on **Get started**, a short walkthrough of these steps:
 
-1. **Keys.** Paste two API keys and press **Test** on each:
-   - [Groq](https://console.groq.com/keys) transcribes the audio.
-   - [Google Gemini](https://aistudio.google.com/apikey) writes the notes and plays the other
-     side in rehearsals.
+1. **Key.** Make a [Google Gemini](https://aistudio.google.com/apikey) API key, paste it on the
+   Keys page, press **Test**, then **Save**. It transcribes the audio, writes the notes and plays
+   the other side in rehearsals.
 
-   Both have free tiers ([Groq limits](https://console.groq.com/docs/rate-limits),
-   [Gemini pricing](https://ai.google.dev/gemini-api/docs/pricing)). In a busy hour-long
-   meeting Groq's free plan can fall behind; its paid Developer plan keeps up.
+   A free key is enough to try the app, but its daily limit covers well under an hour of a busy
+   meeting, so turn on billing in Google AI Studio before you rely on it
+   ([pricing](https://ai.google.dev/gemini-api/docs/pricing)).
 2. **Profile.** Describe the meeting, or press **Paste from AI** with a profile an AI wrote.
-3. **Start meeting.** The overlay appears in a corner of the screen; the main window comes
+3. **Rehearse with mock call**, on Home, to try it before a real meeting. Use headphones.
+4. **Start meeting.** The overlay appears in a corner of the screen; the main window comes
    back when the meeting ends.
 
 ### Hotkeys
@@ -72,8 +72,10 @@ All of them can be changed on the Hotkeys page.
 
 ## Privacy
 
-- Audio from your microphone and from the call goes to Groq to be transcribed. When you press
-  Ask, the recent transcript and your profile go to Gemini. Nothing else leaves your computer.
+- Audio from your microphone and from the call goes to Google to be transcribed. When you press
+  Ask, the transcript so far and your profile go to Google too. Nothing else leaves your computer.
+- With a free Gemini key, Google may use what is sent to improve its products; with a paid one
+  it does not ([terms](https://ai.google.dev/gemini-api/terms)).
 - Keys are encrypted with your Windows account. Transcripts, profiles and settings stay in
   `%APPDATA%\MeetingAssist`.
 - Two things cannot be hidden from a screen share: the small tray icon and the mouse cursor.

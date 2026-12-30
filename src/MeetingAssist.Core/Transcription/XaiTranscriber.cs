@@ -7,7 +7,7 @@ namespace MeetingAssist.Core.Transcription;
 /// docs.x.ai, checked 2026-10-07: multipart to /v1/stt, bearer key, one <c>keyterm</c> field
 /// per term, up to 100.
 /// </summary>
-public sealed class XaiTranscriber : HttpTranscriber
+public sealed class XaiTranscriber : MultipartTranscriber
 {
     public const string DefaultModel = "grok-voice-transcribe-2.0";
 
@@ -27,13 +27,13 @@ public sealed class XaiTranscriber : HttpTranscriber
 
     public override string Name => "xai";
 
-    protected override string Endpoint => "https://api.x.ai/v1/stt";
+    protected override string Endpoint(TranscriptionOptions options) => "https://api.x.ai/v1/stt";
 
     protected override void AddFields(MultipartFormDataContent form, TranscriptionOptions options)
     {
         form.Add(new StringContent(options.ModelId), "model");
         form.Add(new StringContent(options.Language), "language");
-        // Numbers, dates and currencies in written form, as Whisper and Scribe write them,
+        // Numbers, dates and currencies in written form, as the other providers write them,
         // so the providers are compared on the same footing.
         form.Add(new StringContent("true"), "format");
         foreach (var term in Keyterms.From(options.Vocabulary, MaxKeyterms))

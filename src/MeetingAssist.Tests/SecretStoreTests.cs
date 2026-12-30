@@ -19,6 +19,9 @@ public class SecretStoreTests : IDisposable
     private string StorePath => Path.Combine(_folder, "secrets.dat");
     private string PlaintextPath => Path.Combine(_folder, "secrets.local.json");
 
+    /// <summary>A name the store has no special knowledge of: keys saved by older versions stay readable.</summary>
+    private const string GroqApiKey = "groqApiKey";
+
     private const string FakeGroqKey = "gsk_TESTONLYnotarealkey0123456789abcdef";
     private const string FakeGeminiKey = "AIzaTESTONLYnotarealkey0123456789ab";
 
@@ -31,13 +34,13 @@ public class SecretStoreTests : IDisposable
     public void Values_survive_a_write_and_a_reload()
     {
         var store = SecretStore.Load(StorePath, PlaintextPath);
-        store.Set(SecretStore.GroqApiKey, FakeGroqKey);
-        store.Set(SecretStore.GeminiModel, "gemini-3.5-flash-lite");
+        store.Set(GroqApiKey, FakeGroqKey);
+        store.Set("google.answerModel", "gemini-3.5-flash-lite");
         Assert.True(store.Save());
 
         var reloaded = SecretStore.Load(StorePath, PlaintextPath);
-        Assert.Equal(FakeGroqKey, reloaded.Get(SecretStore.GroqApiKey));
-        Assert.Equal("gemini-3.5-flash-lite", reloaded.Get(SecretStore.GeminiModel));
+        Assert.Equal(FakeGroqKey, reloaded.Get(GroqApiKey));
+        Assert.Equal("gemini-3.5-flash-lite", reloaded.Get("google.answerModel"));
     }
 
     [Fact]
@@ -45,7 +48,7 @@ public class SecretStoreTests : IDisposable
     {
         // The whole point of FR-10.1. If this fails, everything else here is decoration.
         var store = SecretStore.Load(StorePath, PlaintextPath);
-        store.Set(SecretStore.GroqApiKey, FakeGroqKey);
+        store.Set(GroqApiKey, FakeGroqKey);
         store.Save();
 
         var bytes = File.ReadAllBytes(StorePath);
@@ -58,7 +61,7 @@ public class SecretStoreTests : IDisposable
     {
         var store = SecretStore.Load(StorePath, PlaintextPath);
 
-        Assert.Null(store.Get(SecretStore.GroqApiKey));
+        Assert.Null(store.Get(GroqApiKey));
         Assert.Equal(SecretMigration.None, store.Migration);
     }
 
@@ -69,12 +72,12 @@ public class SecretStoreTests : IDisposable
 
         var store = SecretStore.Load(StorePath, PlaintextPath);
 
-        Assert.Null(store.Get(SecretStore.GroqApiKey));
+        Assert.Null(store.Get(GroqApiKey));
 
         // And it must still be repairable in place.
-        store.Set(SecretStore.GroqApiKey, FakeGroqKey);
+        store.Set(GroqApiKey, FakeGroqKey);
         Assert.True(store.Save());
-        Assert.Equal(FakeGroqKey, SecretStore.Load(StorePath, PlaintextPath).Get(SecretStore.GroqApiKey));
+        Assert.Equal(FakeGroqKey, SecretStore.Load(StorePath, PlaintextPath).Get(GroqApiKey));
     }
 
     [Fact]
@@ -85,14 +88,14 @@ public class SecretStoreTests : IDisposable
         var store = SecretStore.Load(StorePath, PlaintextPath);
 
         Assert.Equal(SecretMigration.Completed, store.Migration);
-        Assert.Equal(FakeGroqKey, store.Get(SecretStore.GroqApiKey));
+        Assert.Equal(FakeGroqKey, store.Get(GroqApiKey));
         Assert.Equal(FakeGeminiKey, store.Get(SecretStore.GeminiApiKey));
 
         // Leaving the plaintext behind would defeat the entire exercise.
         Assert.False(File.Exists(PlaintextPath));
 
         // And the imported values must be in the encrypted file, not just in memory.
-        Assert.Equal(FakeGroqKey, SecretStore.Load(StorePath, PlaintextPath).Get(SecretStore.GroqApiKey));
+        Assert.Equal(FakeGroqKey, SecretStore.Load(StorePath, PlaintextPath).Get(GroqApiKey));
     }
 
     [Fact]
@@ -103,7 +106,7 @@ public class SecretStoreTests : IDisposable
 
         var store = SecretStore.Load(StorePath, PlaintextPath);
 
-        Assert.Equal(FakeGroqKey, store.Get(SecretStore.GroqApiKey));
+        Assert.Equal(FakeGroqKey, store.Get(GroqApiKey));
         Assert.Equal(FakeGeminiKey, store.Get(SecretStore.GeminiApiKey));
     }
 
@@ -111,14 +114,14 @@ public class SecretStoreTests : IDisposable
     public void An_existing_encrypted_store_is_never_overwritten_by_a_stale_plaintext_file()
     {
         var store = SecretStore.Load(StorePath, PlaintextPath);
-        store.Set(SecretStore.GroqApiKey, FakeGroqKey);
+        store.Set(GroqApiKey, FakeGroqKey);
         store.Save();
 
         WritePlaintext(new { groqApiKey = "gsk_STALEkeyfromlastyear000000000000" });
 
         var reloaded = SecretStore.Load(StorePath, PlaintextPath);
 
-        Assert.Equal(FakeGroqKey, reloaded.Get(SecretStore.GroqApiKey));
+        Assert.Equal(FakeGroqKey, reloaded.Get(GroqApiKey));
         Assert.Equal(SecretMigration.None, reloaded.Migration);
 
         // Left alone on purpose: deleting a file we did not import is not ours to do.
@@ -129,10 +132,10 @@ public class SecretStoreTests : IDisposable
     public void Blank_values_are_removed_rather_than_stored_empty()
     {
         var store = SecretStore.Load(StorePath, PlaintextPath);
-        store.Set(SecretStore.GroqApiKey, FakeGroqKey);
-        store.Set(SecretStore.GroqApiKey, "   ");
+        store.Set(GroqApiKey, FakeGroqKey);
+        store.Set(GroqApiKey, "   ");
 
-        Assert.Null(store.Get(SecretStore.GroqApiKey));
+        Assert.Null(store.Get(GroqApiKey));
     }
 
     [Fact]
@@ -141,9 +144,9 @@ public class SecretStoreTests : IDisposable
         // Pasting a key from a browser very often brings a trailing newline with it, and the
         // resulting 401 looks exactly like a wrong key.
         var store = SecretStore.Load(StorePath, PlaintextPath);
-        store.Set(SecretStore.GroqApiKey, $"  {FakeGroqKey}\r\n");
+        store.Set(GroqApiKey, $"  {FakeGroqKey}\r\n");
 
-        Assert.Equal(FakeGroqKey, store.Get(SecretStore.GroqApiKey));
+        Assert.Equal(FakeGroqKey, store.Get(GroqApiKey));
     }
 
     [Fact]

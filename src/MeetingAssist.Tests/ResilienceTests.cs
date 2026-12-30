@@ -20,8 +20,7 @@ public class ResilienceTests
 {
     private static MeetingSession Build(
         Func<AudioChannelKind, TimeBase, IAudioSource> sources,
-        ITranscriber? transcriber = null,
-        int retryAttempts = 3) =>
+        ITranscriber? transcriber = null) =>
         new(ContextProfile.Sample(),
             transcriber ?? new FakeTranscriber(),
             new StubAssistant("- noted"),
@@ -30,7 +29,6 @@ public class ResilienceTests
             sources)
         {
             FlushTimeout = TimeSpan.FromMilliseconds(100),
-            DeviceRetryAttempts = retryAttempts,
             DeviceRetryDelay = TimeSpan.FromMilliseconds(30),
             DeviceSettleTime = TimeSpan.FromMilliseconds(80),
             TranscriptionFailureThreshold = 3
@@ -73,21 +71,25 @@ public class ResilienceTests
     }
 
     [Fact]
-    public async Task A_device_that_never_comes_back_is_given_up_on_and_stays_degraded()
+    public async Task A_device_is_never_given_up_on_and_stays_degraded_until_it_is_back()
     {
-        using var session = Build(
-            (channel, _) => channel == AudioChannelKind.Mic
-                ? new ExplodingSource(channel)
-                : new SilentSource(channel),
-            retryAttempts: 1);
+        // It used to stop after five attempts, about half a minute: a headset left on its charger
+        // for longer than that never came back, and the rest of the meeting had one side only.
+        var attempts = 0;
+        using var session = Build((channel, _) =>
+            channel != AudioChannelKind.Mic || Interlocked.Increment(ref attempts) > 6
+                ? new SilentSource(channel)
+                : new ExplodingSource(channel));
 
         session.Start();
         Assert.True(await Reaches(session, SessionState.Degraded));
 
-        // Still degraded well after the retries are exhausted — it must not quietly go green.
-        await Task.Delay(300);
-        Assert.Equal(SessionState.Degraded, session.State);
-        Assert.False(session.IsHealthy);
+        while (Volatile.Read(ref attempts) < 6)
+        {
+            Assert.Equal(SessionState.Degraded, session.State);
+            await Task.Delay(10);
+        }
+        Assert.True(await Reaches(session, SessionState.Recording, 15_000), "gave up on the device");
 
         await session.StopAsync();
         Assert.Equal(SessionState.Idle, session.State);
@@ -100,8 +102,7 @@ public class ResilienceTests
         using var session = Build(
             (channel, _) => channel == AudioChannelKind.Mic
                 ? new ExplodingSource(channel)
-                : new SilentSource(channel),
-            retryAttempts: 0);
+                : new SilentSource(channel));
 
         session.Start();
         Assert.True(await Reaches(session, SessionState.Degraded));
